@@ -744,9 +744,23 @@ function buildGeographyHierarchy(rows) {
 // MAIN COMPONENT
 // ================================================================================================
 function ModernCapacityApp() {
-    const [activeTab, setActiveTab] = useState('insights');
+    const reviewLayouts = window.DecisionStudioReviewLayouts;
+    const [initialReviewLayout] = useState(() => {
+        const id = new URLSearchParams(window.location.search).get('studio-layout');
+        const earlierLayouts = {overview:'glance',shortfalls:'tasks',compare:'table',geography:'table'};
+        return Object.hasOwn(reviewLayouts, id) ? id : Object.hasOwn(earlierLayouts, id) ? earlierLayouts[id] : '';
+    });
+    const [studioReviewLayout, setStudioReviewLayout] = useState(initialReviewLayout || 'glance');
+    const [activeTab, setActiveTab] = useState(initialReviewLayout ? 'decision_studio' : 'insights');
     const [studioSubTab, setStudioSubTab] = useState('inputs_selection');
     const [decisionStudioView, setDecisionStudioView] = useState('summary');
+    const changeStudioLayout = layout => {
+        setStudioReviewLayout(layout);
+        setDecisionStudioView('summary');
+        const url = new URL(window.location.href);
+        url.searchParams.set('studio-layout', layout);
+        window.history.replaceState(window.history.state, '', url);
+    };
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
     const [decisionNavOpen, setDecisionNavOpen] = useState(false);
     const inDecisionStudio = activeTab === 'decision_studio' || activeTab === 'analytics';
@@ -1449,8 +1463,8 @@ function ModernCapacityApp() {
                             { id: 'bulk_upload', label: 'Bulk Upload', shortLabel: 'Bulk Upload', icon: <IconUpload className="w-3.5 h-3.5 flex-shrink-0" /> },
                             { id: 'download_templates', label: 'Download Templates', shortLabel: 'Download Templates', icon: <IconDownload className="w-3.5 h-3.5 flex-shrink-0" /> },
                         ] : tab.id === 'decision_studio' ? [
-                            { id: 'summary', label: 'Capacity Drilldown', shortLabel: 'Capacity Drilldown', icon: <IconTrendingUp className="w-3.5 h-3.5 flex-shrink-0" /> },
-                            { id: 'imbalance', label: 'Imbalances', shortLabel: 'Imbalances', icon: <IconAlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> },
+                            { id: 'summary', label: 'Plan review', shortLabel: 'Plan review', icon: <IconTrendingUp className="w-3.5 h-3.5 flex-shrink-0" /> },
+                            { id: 'imbalance', label: 'Shortages', shortLabel: 'Shortages', icon: <IconAlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> },
                         ] : [];
                         return (
                             <div key={tab.id} className="space-y-1">
@@ -1598,7 +1612,7 @@ function ModernCapacityApp() {
                             }`}>
                                 {decisionStudioView === 'imbalance' ? <IconScale className="w-3.5 h-3.5 text-current" /> : <IconBarChart className="w-3.5 h-3.5 text-current" />}
                                 <span>
-                                    Decision Studio: {decisionStudioView === 'imbalance' ? 'Imbalances' : decisionStudioView === 'checks' ? 'Data Readiness' : decisionStudioView === 'workload' ? 'Upcoming Workload' : decisionStudioView === 'investigate' ? 'Investigations' : 'Capacity Drilldown'}
+                                    Decision Studio: {decisionStudioView === 'imbalance' ? 'Shortages' : decisionStudioView === 'checks' ? 'Data Readiness' : decisionStudioView === 'workload' ? 'Upcoming Workload' : decisionStudioView === 'investigate' ? 'Investigations' : 'Plan review'}
                                 </span>
                                 <span className={`text-[10px] px-1.5 py-0.5 rounded border font-bold ${
                                     isDarkMode ? 'text-white bg-[#081324] border-[#18365d]' : 'text-blue-700 bg-white border-blue-200'
@@ -1816,6 +1830,8 @@ function ModernCapacityApp() {
                             comparisonScenarioId={analyticsComparisonScenarioId}
                             presentation={decisionStudioView}
                             onPresentationChange={setDecisionStudioView}
+                            reviewLayout={studioReviewLayout}
+                            onReviewLayoutChange={changeStudioLayout}
                             scenariosCacheBundles={finalBundleCache}
                             onCacheFinalBundle={(id, data) => {
                                 if (id && data && data.success) {

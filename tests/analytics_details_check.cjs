@@ -25,7 +25,7 @@ function studioHarness(name,props) {
   vm.runInContext(code,context);
   return () => {index=0;return context[name](props);};
 }
-function harness(name,initial){let index=0;const states=[];let props=initial;const fake={...React,useState(initial){const i=index++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return [states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];},useEffect(){},useMemo(fn){return fn();},useRef(value){return {current:value};}};const context={React:fake,window:{CapacityAnalytics:A},console,URL,Blob,setTimeout,clearTimeout,setInterval,clearInterval};vm.createContext(context);vm.runInContext(code,context);return {render(){index=0;return context[name](props);},update(change){props={...props,...change};}};}
+function harness(name,initial){let index=0;const states=[];let props=initial;const fake={...React,useState(initial){const i=index++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return [states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];},useEffect(){},useMemo(fn){return fn();},useCallback(fn){return fn;},useRef(value){return {current:value};}};const context={React:fake,window:{CapacityAnalytics:A},console,URL,Blob,setTimeout,clearTimeout,setInterval,clearInterval};vm.createContext(context);vm.runInContext(code,context);return {render(){index=0;return context[name](props);},update(change){props={...props,...change};}};}
 function findAll(node,predicate,result=[]){if(!node||typeof node!=='object')return result;if(predicate(node))result.push(node);for(const child of React.Children.toArray(node.props?.children))findAll(child,predicate,result);return result;}
 const find=(tree,predicate)=>findAll(tree,predicate)[0];
 function html(tree){const result=renderToStaticMarkup(tree);assert.ok(!result.includes('NaN')&&!result.includes('Infinity'));return result;}
@@ -425,5 +425,46 @@ console.log('PASS: independent filter removal, dependent patch reset, week navig
     ...drawerProps,bundle:finalBundle,baseline:null,metric:{key:'fte',report:finalSummary,title:'Planning horizon'}
   });
   assert.ok(!html(renderFinalFte()).includes('Eligible people'));
+
+  const currentPlan = fixture('Selected',4);
+  const comparisonPlan = fixture('Baseline',2);
+  const reviewProps = {
+    A,V,bundle:currentPlan,baseline:comparisonPlan,scenarioId:'Selected',baselineId:'',
+    data:A.extract(currentPlan),baseData:A.extract(comparisonPlan),scenarios:{Selected:{},Baseline:{}},
+    filter:{},assumptions:A.defaults,comparisonEnabled:false,geographyChanges:[],presentation:'summary'
+  };
+  const taskStudio = harness('DecisionStudioOverview',{
+    ...reviewProps,reviewLayout:'tasks',
+    setBaselineId:baselineId=>taskStudio.update({baselineId}),
+    setComparisonEnabled:comparisonEnabled=>taskStudio.update({comparisonEnabled})
+  });
+  const task = label => find(taskStudio.render(),node=>node.type==='button'
+    && find(node,child=>child.type==='strong' && child.props.children===label));
+  assert.equal(find(taskStudio.render(),node=>node.props?.['aria-label']==='Capacity plan view'),undefined);
+  task('Find a shortage').props.onClick();
+  assert.ok(find(taskStudio.render(),node=>node.props?.['aria-label']==='Where cover is needed'));
+  const reviewDriverButton = find(taskStudio.render(),node=>node.type==='button' && node.props.children==='Explore drivers');
+  reviewDriverButton.props.onClick();
+  const reviewDriverDrawer = find(taskStudio.render(),node=>node.type?.name==='DecisionStudioDriversDrawer');
+  assert.ok(reviewDriverDrawer.props.report.evidence.length);
+  reviewDriverDrawer.props.onClose();
+  task('Compare two plans').props.onClick();
+  find(taskStudio.render(),node=>node.props?.['aria-label']==='Compare with').props.onChange({target:{value:'Baseline'}});
+  const reviewComparison = find(taskStudio.render(),node=>node.props?.['aria-label']==='Compare plans');
+  assert.match(html(reviewComparison),/Comparison plan · Baseline/);
+  assert.match(html(reviewComparison),/Current plan · Selected/);
+  assert.match(html(reviewComparison),/Change in net gap/);
+
+  const tableStudio = harness('DecisionStudioOverview',{...reviewProps,reviewLayout:'table'});
+  const figure = find(tableStudio.render(),node=>node.props?.className==='ds-gap-value');
+  figure.props.onClick();
+  const selectedFigure = find(tableStudio.render(),node=>node.props?.['aria-current']==='true');
+  assert.equal(selectedFigure.props['aria-label'],figure.props['aria-label']);
+  const inspector = find(tableStudio.render(),node=>node.props?.['aria-label']==='Selected figure details');
+  find(inspector,node=>node.type==='button' && node.props.children==='View breakdown and records').props.onClick();
+  const selectedEvidence = find(tableStudio.render(),node=>node.type?.name==='DecisionStudioEvidence');
+  assert.ok(selectedEvidence.props.metric.report.evidence.length);
+  assert.equal(selectedEvidence.props.metric.key,'gap');
+  console.log('PASS: review task routes, populated plan comparisons, and table-to-records selection');
   console.log('PASS: scoped FTE trends, downtime hours and baseline comparison, and capacity distribution record drilldown');
 }

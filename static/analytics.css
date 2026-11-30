@@ -1235,12 +1235,12 @@ html.dark .analytics-workspace input[type="date"] {color-scheme:dark;}
   color:var(--dash-ink);cursor:pointer;box-shadow:0 1px 3px #163a5f12;
 }
 .analytics-workspace .ds-outlook-metric[data-measure="gap"] {--ds-kpi-bg:#edf9f3;--ds-kpi-border:#a7e2ce;--ds-kpi-accent:#16725b;}
-.analytics-workspace .ds-outlook-metric[data-measure="gap"][data-tone="short"] {--ds-kpi-bg:#fdf0f2;--ds-kpi-border:#fecdd3;--ds-kpi-accent:#b4274c;}
+.analytics-workspace .ds-outlook-metric:is([data-measure="gap"],[data-measure="shortage"])[data-tone="short"] {--ds-kpi-bg:#fdf0f2;--ds-kpi-border:#fecdd3;--ds-kpi-accent:#b4274c;}
 .analytics-workspace .ds-outlook-metric[data-measure="capacity"] {--ds-kpi-bg:#eaf7f8;--ds-kpi-border:#a5dce2;--ds-kpi-accent:#13747f;}
 .analytics-workspace .ds-outlook-metric[data-measure="fte"] {--ds-kpi-bg:#f4efff;--ds-kpi-border:#dcd0fa;--ds-kpi-accent:#6d42ae;}
 html.dark .analytics-workspace .ds-outlook-metric {--ds-kpi-bg:#0a1d38;--ds-kpi-border:#285c9e;--ds-kpi-accent:var(--ds-measure-accent);}
 html.dark .analytics-workspace .ds-outlook-metric[data-measure="gap"] {--ds-kpi-bg:#102c25;--ds-kpi-border:#246458;--ds-kpi-accent:#7fddbf;}
-html.dark .analytics-workspace .ds-outlook-metric[data-measure="gap"][data-tone="short"] {--ds-kpi-bg:#361d2b;--ds-kpi-border:#7a3b54;--ds-kpi-accent:var(--ds-chart-shortfall);}
+html.dark .analytics-workspace .ds-outlook-metric:is([data-measure="gap"],[data-measure="shortage"])[data-tone="short"] {--ds-kpi-bg:#361d2b;--ds-kpi-border:#7a3b54;--ds-kpi-accent:var(--ds-chart-shortfall);}
 html.dark .analytics-workspace .ds-outlook-metric[data-measure="capacity"] {--ds-kpi-bg:#0c2835;--ds-kpi-border:#22667a;}
 html.dark .analytics-workspace .ds-outlook-metric[data-measure="fte"] {--ds-kpi-bg:#211934;--ds-kpi-border:#593c86;}
 .analytics-workspace .ds-outlook-metric:hover {border-color:var(--ds-kpi-accent);}
@@ -2087,7 +2087,7 @@ html.dark .analytics-workspace .ds-kpi-note {
   --ds-kpi-accent: #059669;
 }
 
-.analytics-workspace .ds-outlook-metric[data-measure="gap"][data-tone="short"] {
+.analytics-workspace .ds-outlook-metric:is([data-measure="gap"],[data-measure="shortage"])[data-tone="short"] {
   background: linear-gradient(135deg, #fff1f2, #fff7f8);
   border-color: #fecdd3;
   --ds-kpi-accent: #dc2626;
@@ -2123,7 +2123,7 @@ html.dark .analytics-workspace .ds-outlook-metric[data-measure="gap"] {
   --ds-kpi-accent: #10b981;
 }
 
-html.dark .analytics-workspace .ds-outlook-metric[data-measure="gap"][data-tone="short"] {
+html.dark .analytics-workspace .ds-outlook-metric:is([data-measure="gap"],[data-measure="shortage"])[data-tone="short"] {
   background: radial-gradient(ellipse at 85% 90%, rgba(244, 63, 94, 0.22) 0%, transparent 60%), linear-gradient(145deg, #2d0e17 0%, #15060b 100%);
   border-color: #f43f5e;
   box-shadow: 0 0 16px rgba(244, 63, 94, 0.22);
@@ -2499,4 +2499,139 @@ html.dark .analytics-workspace .ds-priorities strong {
 html.dark .analytics-workspace .ds-priorities small,
 html.dark .analytics-workspace .ds-priorities b {
   color: #94a3b8;
+}
+.analytics-workspace .ds-review-header {
+  display:flex;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  align-items:end;
+  padding:3px 1px;
+  gap:10px;
+}
+.analytics-workspace .ds-review-header .ds-review-picker {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.analytics-workspace .ds-review-picker select {width:auto;max-width:100%;}
+.analytics-workspace .ds-review-header h1,
+.analytics-workspace .ds-workflow-heading {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin:0;
+}
+.analytics-workspace .ds-priority-heading {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:space-between;
+  align-items:center;
+  gap:8px;
+}
+.analytics-workspace .ds-priority-heading .ds-period-switch button {
+  width:auto;
+  min-height:36px;
+  padding:5px 10px;
+  color:var(--dash-blue);
+  font-weight:700;
+}
+.analytics-workspace .ds-scope-fields {
+  display:grid;
+  grid-template-columns:minmax(140px,1.15fr) minmax(145px,1.15fr) minmax(90px,.7fr) minmax(320px,2.5fr);
+  align-items:end;
+  gap:9px;
+}
+.analytics-workspace .ds-scope-fields > div > span {color:#334155;font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:.05em;}
+html.dark .analytics-workspace .ds-scope-fields > div > span {color:var(--dash-blue);}
+.analytics-workspace .ds-scope-fields .ds-period-controls {grid-column:-2/-1;}
+.analytics-workspace .ds-scope-footer,
+.analytics-workspace .ds-workflow-scope-note {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.analytics-workspace .ds-scope-footer {justify-content:flex-start;}
+.analytics-workspace .ds-workflow-comparison .ds-heading {justify-content:flex-start;gap:10px 16px;}
+.analytics-workspace .ds-workflow-comparison .ds-heading label {align-self:end;min-width:min(230px,100%);}
+.analytics-workspace .ds-workflow-comparison-values {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+  margin:12px 0 8px;
+}
+.analytics-workspace .ds-workflow-metrics {margin:12px 0 8px;}
+.analytics-workspace .ds-workflow-comparison-values > div {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-content:start;
+  text-align:start;
+  gap:4px;
+  min-width:0;
+  padding:12px;
+  border:1px solid var(--dash-line);
+  border-radius:12px;
+  background:var(--dash-subtle);
+}
+.analytics-workspace .ds-workflow-comparison-values dt,
+.analytics-workspace .ds-workflow-inspector dt {font-size:11px;font-weight:700;color:var(--dash-muted);overflow-wrap:anywhere;}
+.analytics-workspace .ds-workflow-comparison-values dd {
+  font:900 1.1rem/1.2 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color:var(--dash-ink);
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.analytics-workspace .ds-workflow-comparison-values dd[data-tone="negative"] {color:var(--ds-change-negative);}
+.analytics-workspace .ds-workflow-comparison-values dd[data-tone="positive"] {color:var(--ds-change-positive);}
+.analytics-workspace .ds-workflow-actions {display:flex;flex-wrap:wrap;gap:8px;}
+.analytics-workspace .ds-workflow-actions > button {
+  gap:8px;
+  min-height:42px;
+  padding:6px 10px;
+}
+.analytics-workspace .ds-workflow-actions > button:focus-visible {outline:2px solid var(--dash-blue);outline-offset:-2px;}
+.analytics-workspace .ds-workflow-task-picker {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+.analytics-workspace .ds-workflow-task-picker > button {min-height:70px;padding:10px 14px;}
+.analytics-workspace .ds-workflow-task-picker > button > svg:last-child {margin-inline-start:auto;}
+.analytics-workspace .ds-workflow-table {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(220px,28%);
+  align-items:start;
+  gap:12px;
+  min-width:0;
+}
+.analytics-workspace .ds-workflow-table .ds-plan-views {min-width:0;}
+.analytics-workspace .ds-workflow-table .ds-planning-table table {min-width:490px;}
+.analytics-workspace .ds-workflow-table .ds-gap-value > span:first-child {white-space:normal;}
+.analytics-workspace .ds-workflow-table button[aria-current="true"] {outline:2px solid var(--dash-blue);outline-offset:-2px;border-radius:6px;}
+.analytics-workspace .ds-workflow-inspector {min-width:0;overflow-wrap:anywhere;}
+.analytics-workspace .ds-workflow-inspector .ds-heading {margin-block-end:4px;}
+.analytics-workspace .ds-workflow-inspector dl {margin-top:10px;}
+.analytics-workspace .ds-workflow-inspector dl div {
+  display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;
+  border-top:1px solid var(--dash-line);padding:7px 0;
+}
+.analytics-workspace .ds-workflow-inspector dd {color:var(--dash-ink);font-weight:700;font-variant-numeric:tabular-nums;}
+.analytics-workspace :is(.ds-workflow-map,.ds-workflow-table-options) > summary {
+  color:var(--dash-blue);font-weight:650;cursor:pointer;
+}
+.analytics-workspace .ds-workflow-map > section {margin-block-start:12px;}
+.analytics-workspace .ds-workflow-table-options > div {display:flex;flex-wrap:wrap;gap:8px 12px;margin-block:7px;}
+.analytics-workspace .ds-map-patch-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px 9px;
+}
+.analytics-workspace .ds-map-patch-actions button {min-height:32px;}
+.analytics-workspace .ds-map-patch-actions button + button {text-decoration:underline;}
+@media (max-width:1080px) {
+  .analytics-workspace .ds-workflow-table {grid-template-columns:minmax(0,1fr);}
+  .analytics-workspace .ds-scope-fields {grid-template-columns:repeat(3,minmax(0,1fr));}
+  .analytics-workspace .ds-scope-fields .ds-period-controls {grid-column:1/-1;}
+}
+@media (max-width:620px) {
+  .analytics-workspace .ds-scope-fields {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .analytics-workspace :is(.ds-workflow-task-picker,.ds-workflow-comparison-values,.ds-workflow-metrics) {grid-template-columns:minmax(0,1fr);}
+  .analytics-workspace .ds-workflow-metrics .ds-outlook-metric {padding:9px;}
 }

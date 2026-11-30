@@ -617,7 +617,7 @@ function decisionPatchMapGeometry() {
 const decisionPatchGeometry = decisionPatchMapGeometry();
 const decisionMapViews = [['regions','Regions'],['pins','Patch pins'],['shading','Patch shading']];
 
-function DecisionStudioRegionMap({A, rows, beforeRows, level, assumptions, measure, format, onSelect, tools, trend, view='regions', onViewChange}) {
+function DecisionStudioRegionMap({A, rows, beforeRows, level, assumptions, measure, format, onSelect, tools, trend, view='regions', onViewChange, onFilterPatch}) {
   const [hoveredCode,setHoveredCode] = React.useState(null);
   const [selectedCode,setSelectedCode] = React.useState(null);
   const [savedCamera,setCamera] = React.useState(decisionMapFocus);
@@ -647,7 +647,8 @@ function DecisionStudioRegionMap({A, rows, beforeRows, level, assumptions, measu
       const plan = current.get(code) || [], base = baseline.get(code) || [];
       const report = A.planningSummary(plan,byPatch?'patch':level,assumptions);
       const before = beforeRows ? A.planningSummary(base,byPatch?'patch':level,assumptions) : null;
-      return {code,region,geometry,report,before,value:report[measure],area:(plan[0] || base[0])?.area,
+      const location = plan[0] || base[0];
+      return {code,region,geometry,report,before,value:report[measure],area:location?.area,regionCode:location?.region,
         name:byPatch ? code || 'Without a patch' : region?.name || (code && code!=='Unmapped' ? 'Region '+code : 'Unmapped locations')};
     });
   },[A,rows,beforeRows,level,assumptions,measure,byPatch]);
@@ -813,7 +814,11 @@ function DecisionStudioRegionMap({A, rows, beforeRows, level, assumptions, measu
             <dl>{(gap ? [['capacity','Available'],['demand','Required']] : [['demand','Required'],['gap','Imbalance']])
               .map(([key,label])=><div key={key}><dt>{label}</dt><dd>{key==='gap' && active.report.gap!=null
                 ? decisionSigned(active.report.gap,format)+' h' : decisionValue(key,active.report[key],format)}</dd></div>)}</dl>
-            <button type="button" className="ds-drill-link" onClick={()=>detail(active)}>View details <AnalyticsIcon name="chevron" size={12}/></button>
+            <div className="ds-map-patch-actions">
+              <button type="button" className="ds-drill-link" onClick={()=>detail(active)}>View details <AnalyticsIcon name="chevron" size={12}/></button>
+              {onFilterPatch && chosenPatch.code && <button type="button" className="ds-drill-link"
+                onClick={()=>onFilterPatch(chosenPatch)}>Use patch as filter</button>}
+            </div>
           </div>
           <p className="ds-context">Hover or tap the map to preview a patch.</p>
         </div> : <div className="ds-map-region-panel"><ul className="ds-region-map-values" aria-label="Regional figures">
@@ -876,15 +881,66 @@ function moveDecisionMatrixFocus(event) {
   targetRow?.cells[index]?.querySelector('button.ds-matrix-cell')?.focus();
 }
 
+const decisionStudioReviewLayouts = {
+  glance:{label:'Plan at a glance',title:'Plan at a glance'},
+  tasks:{label:'Choose a task',title:'What do you need to find?'},
+  table:{label:'Table with details',title:'Review the plan'}
+};
+window.DecisionStudioReviewLayouts = decisionStudioReviewLayouts;
+
+function DecisionStudioReviewHeader({layout, onLayoutChange, presentation, onNavigate}) {
+  const title = {imbalance:'Where do we need cover?', checks:'Data readiness',
+    workload:'Upcoming workload', investigate:'Investigations'}[presentation] || decisionStudioReviewLayouts[layout].title;
+  return <header className="ds-review-header ds-heading">
+    <div className="ds-view-heading">
+      {presentation!=='summary' && <button type="button" className="ds-return" onClick={()=>onNavigate('summary')}>
+        Back to plan review
+      </button>}
+      <h1><span className="ds-chart-icon"><AnalyticsIcon name="trend" size={16}/></span>{title}</h1>
+    </div>
+    <label className="ds-review-picker">Review design
+      <select value={layout} onChange={event=>onLayoutChange(event.target.value)}>
+        {Object.entries(decisionStudioReviewLayouts).map(([id,option])=><option key={id} value={id}>{option.label}</option>)}
+      </select>
+    </label>
+  </header>;
+}
+
+function DecisionStudioMetricCard({measure, label, value, unit, available, tone, note, badge, onClick}) {
+  const [card, glow, wave, icon] = {
+    gap: tone==='short' ? ['shortfall','rose','#f43f5e','scale'] : ['net','emerald','#10b981','scale'],
+    shortage: tone==='short' ? ['shortfall','rose','#f43f5e','alert'] : ['demand','blue','#38bdf8','alert'],
+    demand:['demand','blue','#38bdf8','demand'],
+    capacity:['capacity','purple','#c084fc','bolt'],
+    fte:['scope','amber','#fbbf24','users']
+  }[measure];
+  return <button type="button" className={'ds-outlook-metric glow-card diff-kpi-card-'+card}
+    data-measure={measure} data-available={available} data-tone={tone} onClick={onClick}>
+    <DsWaveBackground strokeColor={wave} fillColor={wave} id={'ds-wave-'+measure}/>
+    <span className={'ds-kpi-icon glow-icon glow-icon-'+glow}><AnalyticsIcon name={icon} size={16}/></span>
+    <span className="ds-kpi-content">
+      <span className="ds-metric-title">{label}</span>
+      <strong>{value}{unit && <small> {unit}</small>}</strong>
+      {(badge || note) && <span className="ds-kpi-footer">{badge}<span className="ds-kpi-note">{note}</span></span>}
+    </span>
+    <AnalyticsIcon name="chevron" size={13} className="ds-kpi-chevron"/>
+  </button>;
+}
+
 function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setScenarioId, filter,
   setFilter, clearScope, undoFilter, canUndo, assumptions, busy, onChecks, onImbalance,
-  baseline, baselineId, setBaselineId, comparisonEnabled, setComparisonEnabled, baseData, geographyChanges, presentation}) {
+  baseline, baselineId, setBaselineId, comparisonEnabled, setComparisonEnabled, baseData, geographyChanges, presentation, reviewLayout}) {
   const imbalance = presentation==='imbalance';
-  const [view,setView] = React.useState(imbalance?'matrix':'table');
+  const taskReview = reviewLayout==='tasks' && !imbalance;
+  const tableReview = reviewLayout==='table';
+  const [workflow,setWorkflow] = React.useState('');
+  const comparisonReview = workflow==='compare';
+  const initialView = imbalance ? 'matrix' : 'table';
+  const [view,setView] = React.useState(initialView);
   const [requestedMeasure,setMeasure] = React.useState('gap');
   const availableMeasures = decisionMeasuresFor(bundle);
   const measure = availableMeasures.some(([id])=>id===requestedMeasure) ? requestedMeasure : 'demand';
-  const [showPlanValues,setShowPlanValues] = React.useState(false);
+  const [showPlanValues,setShowPlanValues] = React.useState(!!reviewLayout);
   const [interval, setInterval] = React.useState('month');
   const [locationLevel,setLocationLevel] = React.useState('auto');
   const [periodsOnRows,setPeriodsOnRows] = React.useState(false);
@@ -898,11 +954,12 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const drillOptions = {...(breakdownLabel ? {breakdown:breakdownLabel} : {}),geography:'Geography',
     skill:interval==='week'?'Skill':'Skill and week',...(hasProduct ? {product:'Product and work code'} : {})};
   const matrixDrill = Object.hasOwn(drillOptions,drillBy) ? drillBy : breakdownLabel?'breakdown':'geography';
-  const [groupBy, setGroupBy] = React.useState('month');
+  const [groupBy, setGroupBy] = React.useState(tableReview?'week':'month');
   const [allColumns,setAllColumns] = React.useState(false);
   const [expanded, setExpanded] = React.useState({});
   const [focusedPeriod, setFocusedPeriod] = React.useState('');
   const [metric, setMetric] = React.useState(null);
+  const [inlineMetric,setInlineMetric] = React.useState(null);
   const [driverOpen,setDriverOpen] = React.useState(false);
   const [outlookView, setOutlookView] = React.useState('map');
   const [mapView, setMapView] = React.useState('regions');
@@ -916,26 +973,32 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const inFocus = React.useCallback(row => !focusedPeriod || A.calendarPeriod(row.week,interval)===focusedPeriod,
     [A,focusedPeriod,interval]);
   const beforeRows = React.useMemo(()=>baselineRows?.filter(inFocus),[baselineRows,inFocus]);
-  React.useEffect(() => {setFocusedPeriod('');setExpanded({});setMetric(null);}, [filter, scenarioId]);
+  React.useEffect(() => {setFocusedPeriod('');setExpanded({});setMetric(null);setInlineMetric(null);}, [filter, scenarioId, baseline]);
   React.useEffect(() => {
-    setView(imbalance?'matrix':'table');
+    setView(initialView);
     setMeasure('gap');
-    setShowPlanValues(false);
+    setShowPlanValues(!!reviewLayout);
     setFocusedPeriod('');
     setOutlookView('map');
     setDriverOpen(false);
     setShortfallsOnly(false);
     setMetric(null);
-  }, [presentation]);
-  React.useEffect(()=>setShowPlanValues(false),[scenarioId,baselineId]);
+    setInlineMetric(null);
+    setWorkflow('');
+    setGroupBy(tableReview?'week':'month');
+    setMapView('regions');
+  }, [presentation, initialView, reviewLayout]);
+  React.useEffect(()=>setShowPlanValues(!!reviewLayout),[scenarioId,baselineId,reviewLayout]);
   const format = value => value == null ? 'Unavailable' : new Intl.NumberFormat('en-GB',{maximumFractionDigits:1}).format(value);
   const signedHours = value => value==null ? '—' : decisionSigned(value,format);
   const gapLabel = gap => {
     if (gap == null) return 'Unavailable';
     if (Math.abs(gap) < 1e-8) return 'Balanced';
-    return (gap < 0 ? 'Short ' : '+') + format(Math.abs(gap)) + ' h';
+    return reviewLayout ? format(Math.abs(gap))+' h '+(gap<0?'short':'surplus')
+      : (gap < 0 ? 'Short ' : '+') + format(Math.abs(gap)) + ' h';
   };
-  const tableMeasures = allColumns ? availableMeasures : ['fte','downtime','capacity','demand','gap'].map(decisionMeasure);
+  const tableMeasures = allColumns ? availableMeasures
+    : (tableReview ? ['capacity','demand','gap'] : ['fte','downtime','capacity','demand','gap']).map(decisionMeasure);
   const metrics = tableMeasures.map(([key,label,unit])=>[
     key,key==='gap'?'Gap (h)':key==='capacity'?'Available (h)':key==='demand'?'Required (h)':unit==='h'?label+' (h)':label
   ]);
@@ -957,15 +1020,17 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const skills = options(Object.values(data.facts).flat().filter(row=>A.inScope(row,{...filter,skill:'All',start:'',end:''})).map(row=>row.skill));
   const change = (key, value) => {
     const next = {...filter, [key]:value};
-    if (key === 'region') Object.assign(next,{area:'All',patch:'All',skill:'All'});
-    if (key === 'area') Object.assign(next,{patch:'All',skill:'All'});
-    if (key === 'patch') next.skill = 'All';
+    if (key === 'region') Object.assign(next,{area:'All',patch:'All'});
+    if (key === 'area') next.patch = 'All';
+    if (!reviewLayout && ['region','area','patch'].includes(key)) next.skill = 'All';
     if (key === 'start' && next.end && next.end < value) next.end = value;
     if (key === 'end' && next.start && next.start > value) next.start = value;
     setFilter(next);
   };
   const choose = (label,key,values) => <label>{label}<select aria-label={label} value={filter[key] || 'All'} onChange={e=>change(key,e.target.value)}>
-    <option value="All">All {key==='patch'?'patches':key+'s'}</option>{values.map(v=><option key={v}>{v}</option>)}
+    <option value="All">All {key==='patch'?'patches':key+'s'}</option>
+    {selected(key) && !values.includes(filter[key]) && <option value={filter[key]}>{filter[key]} (outside current scope)</option>}
+    {values.map(v=><option key={v}>{v}</option>)}
   </select></label>;
   const geoMappingRows = React.useMemo(() => {
     if (bundle?.geographyRows && bundle.geographyRows.length) return bundle.geographyRows;
@@ -1018,14 +1083,15 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
     return { type: 'national', id: 'national', label: 'National (All UK)', count: totalTerr || geography.length };
   }, [filter.region, filter.area, filter.patch, geoHierarchy, patches.length, geography.length]);
   const handleSelectGeoHierarchy = (geo) => {
+    const skill = reviewLayout ? filter.skill || 'All' : 'All';
     if (!geo || geo.type === 'national') {
-      setFilter({ ...filter, region: 'All', area: 'All', patch: 'All', skill: 'All' });
+      setFilter({ ...filter, region: 'All', area: 'All', patch: 'All', skill });
     } else if (geo.type === 'region') {
-      setFilter({ ...filter, region: geo.code || geo.id || 'All', area: 'All', patch: 'All', skill: 'All' });
+      setFilter({ ...filter, region: geo.code || geo.id || 'All', area: 'All', patch: 'All', skill });
     } else if (geo.type === 'acdm') {
-      setFilter({ ...filter, region: geo.region || 'All', area: geo.id || 'All', patch: 'All', skill: 'All' });
+      setFilter({ ...filter, region: geo.region || 'All', area: geo.id || 'All', patch: 'All', skill });
     } else if (geo.type === 'territory') {
-      setFilter({ ...filter, region: geo.region || 'All', area: geo.acdm || 'All', patch: geo.id || 'All', skill: 'All' });
+      setFilter({ ...filter, region: geo.region || 'All', area: geo.acdm || 'All', patch: geo.id || 'All', skill });
     }
   };
   const GeographySelector = window.GeographyHierarchySelector;
@@ -1098,12 +1164,15 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const priorityLevel = patchGaps.length ? 'patch' : level;
   const shortages = patchGaps.length ? patchGaps : totals.assessed.filter(group=>group.gap<0);
   const priorities = shortages.sort((a,b)=>a.gap-b.gap || a.week.localeCompare(b.week)).slice(0,3);
-  const openMetric = (key, report, title, before,detail,matrixChange,sourceBundle) =>
-    setMetric({key,title,report,before,detail,matrixChange,sourceBundle,scope:[
+  const metricSelection = (key, report, title, before,detail,matrixChange,sourceBundle,includeEvidence = false) =>
+    ({key,title,report,before,detail,matrixChange,sourceBundle,scope:[
       selected('region') && 'Region '+filter.region, selected('area') && filter.area,
       selected('patch') && filter.patch, selected('skill') && filter.skill, filter.start,filter.end
     ].filter(Boolean).join(' · '),
-    impact:before && key==='gap' ? A.planningImpact(before,report,geographyChanges,assumptions) : null});
+    impact:before && key==='gap' ? A.planningImpact(before,report,geographyChanges,assumptions,includeEvidence) : null});
+  const openMetric = (key,report,title,before,detail,matrixChange,sourceBundle) =>
+    setMetric(metricSelection(key,report,title,before,detail,matrixChange,sourceBundle,true));
+  const openTableMetric = (...selection) => tableReview ? setInlineMetric(metricSelection(...selection)) : openMetric(...selection);
   const periodSwitch = label => <div className="ds-period-switch" role="group" aria-label={label}>
     {Object.entries({week:'Weekly',month:'Monthly',quarter:'Quarterly',year:'Yearly'}).map(([unit,name])=>
       <button key={unit} type="button" aria-pressed={interval===unit}
@@ -1125,10 +1194,12 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const outlookSwitch = <div className="ds-period-switch" role="group" aria-label={imbalance ? 'Imbalance outlook view' : 'Capacity outlook view'}>
     {[['map','Map'],['trend','Trend']].map(([id,label]) => <button type="button" key={id}
       aria-pressed={outlookView===id} onClick={()=>setOutlookView(id)}>{label}</button>)}
-    {imbalance && <button type="button" aria-haspopup="dialog" onClick={()=>setDriverOpen(true)}>Drivers</button>}
+    {imbalance && !reviewLayout && <button type="button" aria-haspopup="dialog" onClick={()=>setDriverOpen(true)}>Drivers</button>}
   </div>;
   const regionalMap = measure => <DecisionStudioRegionMap A={A} rows={rows} beforeRows={beforeRows} level={level}
     assumptions={assumptions} measure={measure} format={format} onSelect={openMetric} view={mapView} onViewChange={setMapView}
+    onFilterPatch={reviewLayout ? patch=>handleSelectGeoHierarchy({type:'territory',id:patch.code,
+      region:patch.regionCode,acdm:patch.area}) : undefined}
     trend={outlookView==='trend' && <DecisionStudioOutlookTrend Trend={V.Trend} chart={chart} imbalance={imbalance}
       periodSwitch={periodSwitch('Outlook period')} periodLabel={interval} focusedPeriod={focusedPeriod} setFocusedPeriod={setFocusedPeriod}/>}
     tools={outlookSwitch}/>;
@@ -1140,8 +1211,17 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
       <span>Gross shortfall</span><strong>{decisionValue('shortage',totals.grossShortfall,format)}</strong><AnalyticsIcon name="chevron" size={12}/>
     </button>
   </div>;
+  const openPlanView = next => {
+    setView(next);
+    planPanel.current?.focus({preventScroll:true});
+    planPanel.current?.scrollIntoView({block:'start'});
+  };
   const priorityList = <section className="ds-panel ds-priorities" aria-label="Where cover is needed">
-    <h2><span className="ds-chart-icon"><AnalyticsIcon name="alert" size={15}/></span>Where cover is needed</h2>
+    <div className="ds-priority-heading">
+      <h2><span className="ds-chart-icon"><AnalyticsIcon name="alert" size={15}/></span>Where cover is needed</h2>
+      {reviewLayout && workflow!=='explain' && <div className="ds-period-switch"><button type="button" aria-haspopup="dialog"
+        onClick={()=>setDriverOpen(true)}>Explore drivers</button></div>}
+    </div>
     {imbalance && rows.length>0 && imbalanceSummary}
     {priorities.length ? <>
       <p className="ds-context">Largest weekly shortages by {priorityLevel} and skill</p>
@@ -1159,10 +1239,11 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
         </button></li>;
       })}</ul>
     </> : <p className="ds-context">{totals.comparable ? 'No shortage found in the assessed weeks.' : 'Available and required hours could not be compared for these weeks.'}</p>}
-    {imbalance ? <button type="button" className="ds-all-locations" onClick={()=>{
-      setView('matrix');
-      planPanel.current?.scrollIntoView({block:'start'});
-    }}>Open imbalance matrix <AnalyticsIcon name="chevron" size={14}/></button> :
+    {reviewLayout ? <button type="button" className="ds-all-locations" onClick={()=>{
+      setMeasure('gap');setInterval('week');setFocusedPeriod('');setShortfallsOnly(true);openPlanView('matrix');
+    }}>See all shortages <AnalyticsIcon name="chevron" size={14}/></button>
+    : imbalance ? <button type="button" className="ds-all-locations" onClick={()=>openPlanView('matrix')}>
+      Open imbalance matrix <AnalyticsIcon name="chevron" size={14}/></button> :
       <button type="button" className="ds-all-locations" onClick={onImbalance}>View imbalance by location <AnalyticsIcon name="chevron" size={14}/></button>}
   </section>;
   const matrixPeriods = visiblePeriods;
@@ -1312,11 +1393,12 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
       'Plan '+decisionValue(measure,detail ? detail.planValue : measure==='gap' ? comparison.gapAfter : A.planningMeasures(report)[measure],format)
     ];
     return <button type="button" className="ds-matrix-cell" data-tone={tone}
+      aria-current={tableReview && inlineMetric?.title===title && inlineMetric?.key===measure ? 'true' : undefined}
       tabIndex={activeMatrixCell===id ? 0 : -1} onFocus={()=>setFocusedCell(id)} onKeyDown={moveDecisionMatrixFocus}
       style={{'--ds-cell-weight':Math.abs(value ?? 0)/matrixMax}}
       aria-label={[title,measureLabel,showMatrixChange?'Change vs baseline':null,value==null?'Unavailable':display+' '+measureUnit,
         ...(planValues || []),risk?format(gross)+' hours gross shortfall':null,partial?'Partial assessment':null].filter(Boolean).join(' · ')}
-      onClick={()=>openMetric(measure,report,title,before,detail,showMatrixChange ? {value} : null)}>
+      onClick={()=>openTableMetric(measure,report,title,before,detail,showMatrixChange ? {value} : null)}>
       <strong>{display}<AnalyticsIcon name="chevron" size={11}/></strong>
       {planValues && <span className="ds-matrix-plan-values">{planValues.map(label=><span key={label}>{label}</span>)}</span>}
       {(risk || partial) && <span className="ds-gap-detail" aria-hidden="true">
@@ -1331,7 +1413,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
         onClick={()=>setExpanded(old=>({...old,[id]:!old[id]}))}>{expanded[id]?'−':'+'}</button>} {title}</span></th>;
     if (removed) return <tr key={id}>{heading}
       <td colSpan={metrics.length}><button type="button" className="ds-metric-link"
-        onClick={()=>openMetric('gap',before,title+' · Baseline only',null,null,null,baseline)}>
+        onClick={()=>openTableMetric('gap',before,title+' · Baseline only',null,null,null,baseline)}>
         Removed from selected plan · View baseline records <AnalyticsIcon name="chevron" size={11}/>
       </button></td>
     </tr>;
@@ -1348,9 +1430,10 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
     {heading}
     {metrics.map(([key,label])=><td key={key} className={'ds-'+key}>
       {key==='gap' ? <button type="button" className="ds-gap-value" aria-label={title+' · '+gapText} title={gapText}
-        onClick={()=>openMetric(key,report,title,before)}>
+        aria-current={tableReview && inlineMetric?.title===title && inlineMetric?.key===key ? 'true' : undefined}
+        onClick={()=>openTableMetric(key,report,title,before)}>
         <span className={report.gap<0?'ds-short':report.gap>0?'ds-spare':'ds-neutral'}>
-          {signedHours(report.gap)}<AnalyticsIcon name="chevron" size={11}/>
+          {reviewLayout ? gapLabel(report.gap) : signedHours(report.gap)}<AnalyticsIcon name="chevron" size={11}/>
         </span>
         {(impact || showGross || report.partial) && <span className="ds-gap-detail" aria-hidden="true">
           {showGross && <span className="ds-gap-risk"><AnalyticsIcon name="alert" size={11}/>{format(gross)}</span>}
@@ -1359,14 +1442,54 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
         </span>}
       </button> : <button type="button" className="ds-metric-link" data-available={values[key]!=null} aria-label={title+' · '+label+' · '+format(values[key])+
         (report.partialByMeasure[key]?' · Partial assessment':'')}
-        onClick={()=>openMetric(key,report,title,before)}>{format(values[key])}
+        aria-current={tableReview && inlineMetric?.title===title && inlineMetric?.key===key ? 'true' : undefined}
+        onClick={()=>openTableMetric(key,report,title,before)}>{format(values[key])}
         {report.partialByMeasure[key] && <span title="Partial assessment" aria-hidden="true"><AnalyticsIcon name="info" size={11}/></span>}
       </button>}
     </td>)}
   </tr>;
   };
-  return <>
-    <section className="ds-panel ds-controls diff-filter-card" aria-label="Planning filters">
+  const planPicker = <label>Plan<select aria-label="Plan" value={scenarioId} onChange={e=>setScenarioId(e.target.value)}>
+    <option value="__draft">Draft inputs</option>{Object.keys(scenarios).map(id=><option key={id}>{id}</option>)}
+  </select></label>;
+  const baselinePicker = <label>Compare with<select aria-label="Compare with"
+    value={comparisonEnabled && baselineId!==scenarioId ? baselineId : ''}
+    onChange={e=>{setMetric(null);setInlineMetric(null);setComparisonEnabled(!!e.target.value);if(e.target.value)setBaselineId(e.target.value);}}>
+    <option value="">{reviewLayout?'Choose a comparison plan':'No baseline'}</option>
+    {Object.keys(scenarios).filter(id=>id!==scenarioId).map(id=><option key={id}>{id}</option>)}
+  </select></label>;
+  const geographyPicker = GeographySelector && geoHierarchy ? (
+    <div className="min-w-0 flex flex-col gap-1">
+      <span>{reviewLayout?'Location':'Geography'}</span>
+      <GeographySelector hierarchy={geoHierarchy} selectedGeo={selectedGeoNode} onSelectGeo={handleSelectGeoHierarchy}
+        sourceFileName={bundle?.scenarioLog?.geog_map || 'geography_mapping'} compact={true}/>
+    </div>
+  ) : choose('Area','area',areas);
+  const scopeActions = <div className="ds-filter-actions">
+    {canUndo && <button type="button" onClick={undoFilter}>{reviewLayout?'Undo filter change':'Undo'}</button>}
+    <button type="button" onClick={()=>setFilter(clearScope)}>
+      <AnalyticsIcon name="refresh" size={13}/>{reviewLayout?'Reset filters':'Reset'}
+    </button>
+  </div>;
+  const exactDates = <details className="ds-date-detail"><summary>Exact dates</summary><div>
+    {['start','end'].map(key=><label key={key}>{key==='start'?'From date':'Through date'}
+      <input type="date" value={filter[key]||''} onChange={e=>change(key,e.target.value)}/></label>)}
+  </div></details>;
+  const periodControls = <DecisionStudioPeriodControls A={A} weeks={planningWeeks} filter={filter} setFilter={setFilter}/>;
+  const filterContext = focusedPeriod && <button type="button" className="ds-drill-link" onClick={()=>setFocusedPeriod('')}>
+    Clear period focus · {decisionPeriodLabel(focusedPeriod)}</button>;
+  const alternateGeography = (!GeographySelector || !geoHierarchy) && <>{choose('Region','region',regions)}{choose('Patch','patch',patches)}</>;
+  const workflowFilters = <section className="ds-panel ds-controls diff-filter-card ds-workflow-scope" aria-label="Planning filters">
+    <div className="ds-filter-header">
+      <span className="ds-filter-pill"><AnalyticsIcon name="filter" size={14}/>Filters</span>
+      {scopeActions}
+    </div>
+    <div className="ds-scope-fields">
+      {planPicker}{geographyPicker}{alternateGeography}{choose('Skill','skill',skills)}{periodControls}
+    </div>
+    <div className="ds-scope-footer">{exactDates}{filterContext}</div>
+  </section>;
+  const filters = <section className="ds-panel ds-controls diff-filter-card" aria-label="Planning filters">
       <div className="ds-filter-header">
         <span className="ds-filter-pill"><AnalyticsIcon name="filter" size={14}/>Filters</span>
         <div className="ds-filter-actions">
@@ -1376,49 +1499,24 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
           </>}
           <button type="button" className="ds-filter-toggle" aria-expanded={filtersOpen} aria-controls="ds-planning-filters"
             onClick={()=>setFiltersOpen(open=>!open)}>
-            {filtersOpen?'Collapse':'Expand'} <AnalyticsIcon name="chevron" size={13}/>
+            {filtersOpen?'Collapse':'Expand'}
+            <AnalyticsIcon name="chevron" size={13}/>
           </button>
         </div>
       </div>
+      {filterContext}
       <div className="ds-filter-body" id="ds-planning-filters" hidden={!filtersOpen}>
         <div className="ds-filter-main">
-          <div className="ds-plan-fields">
-            <label>Plan<select aria-label="Plan" value={scenarioId} onChange={e=>setScenarioId(e.target.value)}>
-              <option value="__draft">Draft inputs</option>{Object.keys(scenarios).map(id=><option key={id}>{id}</option>)}
-            </select></label>
-            {GeographySelector && geoHierarchy ? (
-              <div className="min-w-0 flex flex-col gap-1">
-                <span>Geography</span>
-                <GeographySelector
-                  hierarchy={geoHierarchy}
-                  selectedGeo={selectedGeoNode}
-                  onSelectGeo={handleSelectGeoHierarchy}
-                  sourceFileName={bundle?.scenarioLog?.geog_map || 'geography_mapping'}
-                  compact={true}
-                />
-              </div>
-            ) : choose('Area','area',areas)}
-          </div>
-          <DecisionStudioPeriodControls A={A} weeks={planningWeeks} filter={filter} setFilter={setFilter}/>
+          <div className="ds-plan-fields">{planPicker}{geographyPicker}</div>
+          {periodControls}
         </div>
         {scopeNote && <p className="ds-context ds-scope-note">{scopeNote}</p>}
-        {focusedPeriod && <button type="button" className="ds-drill-link" onClick={()=>setFocusedPeriod('')}>
-          Clear period focus · {decisionPeriodLabel(focusedPeriod)}</button>}
         <div className="ds-filter-fields">
-          {(!GeographySelector || !geoHierarchy) && <>{choose('Region','region',regions)}{choose('Patch','patch',patches)}</>}
-          {choose('Skill','skill',skills)}
-          <label>Compare with<select aria-label="Compare with" value={comparisonEnabled && baselineId!==scenarioId ? baselineId : ''}
-            onChange={e=>{setMetric(null);setComparisonEnabled(!!e.target.value);if(e.target.value)setBaselineId(e.target.value);}}>
-            <option value="">No baseline</option>{Object.keys(scenarios).filter(id=>id!==scenarioId).map(id=><option key={id}>{id}</option>)}
-          </select></label>
-          <details className="ds-date-detail"><summary>Exact dates</summary><div>
-            {['start','end'].map(key=><label key={key}>{key==='start'?'From date':'Through date'}
-              <input type="date" value={filter[key]||''} onChange={e=>change(key,e.target.value)}/></label>)}
-          </div></details>
+          {alternateGeography}{choose('Skill','skill',skills)}{baselinePicker}{exactDates}
         </div>
       </div>
-    </section>
-    {bundle && !busy && !imbalance && model.rows.length>0 &&
+    </section>;
+  const metricsOverview = bundle && !busy && !imbalance && model.rows.length>0 &&
         <section className="ds-outlook-metrics" aria-label="Planning horizon totals">
           {[
             {
@@ -1432,10 +1530,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
               ].filter(Boolean).join(' · ') || periodTitle,
               badgeType: totals.gap < 0 ? 'drop' : (totals.gap > 0 ? 'positive' : 'neutral'),
               badgeIcon: totals.gap < 0 ? '▼' : (totals.gap > 0 ? '▲' : '●'),
-              badgeText: totals.gap < 0 ? 'Net Deficit' : (totals.gap > 0 ? 'Net Surplus' : 'Balanced'),
-              cardClass: totals.gap < 0 ? 'diff-kpi-card-shortfall' : 'diff-kpi-card-net',
-              iconGlow: totals.gap < 0 ? 'glow-icon-rose' : 'glow-icon-emerald',
-              waveColor: totals.gap < 0 ? '#f43f5e' : '#10b981'
+              badgeText: totals.gap < 0 ? 'Net Deficit' : (totals.gap > 0 ? 'Net Surplus' : 'Balanced')
             },
             {
               key: 'demand',
@@ -1445,10 +1540,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
               note: totals.partialByMeasure.demand ? (finalDecisionBundle(bundle)?'Some required hours are missing':'Some job durations are missing') : 'Forecast work',
               badgeType: 'info',
               badgeIcon: '●',
-              badgeText: 'Demand',
-              cardClass: 'diff-kpi-card-demand',
-              iconGlow: 'glow-icon-blue',
-              waveColor: '#38bdf8'
+              badgeText: 'Demand'
             },
             {
               key: 'capacity',
@@ -1459,10 +1551,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
                 ? (totals.capacity!=null?'Assessed locations only':'Downtime could not be assessed') : 'After downtime & cover',
               badgeType: 'purple',
               badgeIcon: '●',
-              badgeText: 'Net Avail',
-              cardClass: 'diff-kpi-card-capacity',
-              iconGlow: 'glow-icon-purple',
-              waveColor: '#c084fc'
+              badgeText: 'Net Avail'
             },
             {
               key: 'fte',
@@ -1472,12 +1561,9 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
               note: 'Average per roster week',
               badgeType: 'amber',
               badgeIcon: '●',
-              badgeText: 'Roster',
-              cardClass: 'diff-kpi-card-scope',
-              iconGlow: 'glow-icon-amber',
-              waveColor: '#fbbf24'
+              badgeText: 'Roster'
             }
-          ].map(({key,label,value,unit,note,badgeType,badgeIcon,badgeText,cardClass,iconGlow,waveColor}) => {
+          ].map(({key,label,value,unit,note,badgeType,badgeIcon,badgeText}) => {
             const badgeClasses = badgeType === 'positive'
               ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60 dark:bg-[#062c1f] dark:text-[#34d399] dark:border-[#10b981]/40'
               : badgeType === 'drop'
@@ -1490,39 +1576,42 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
                       ? 'bg-amber-50 text-amber-700 border-amber-200/60 dark:bg-[#241504] dark:text-[#fbbf24] dark:border-[#d97706]/40'
                       : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-[#0c1b31] dark:text-[#94a3b8] dark:border-[#18365d]';
             return (
-              <button type="button" className={`ds-outlook-metric glow-card ${cardClass} relative overflow-hidden`} key={key} data-measure={key}
-                data-available={totals[key]!=null}
-                data-tone={key==='gap' ? (totals.gap<0?'short':totals.gap>0?'spare':'neutral') : key}
-                onClick={()=>openMetric(key,totals,periodTitle,beforeRows ? summary(beforeRows) : null)}>
-                <DsWaveBackground strokeColor={waveColor} fillColor={waveColor} id={`ds-wave-${key}`} />
-                <span className={`ds-kpi-icon glow-icon ${iconGlow}`}><AnalyticsIcon name={{gap:'scale',demand:'demand',capacity:'bolt',fte:'users'}[key]} size={16}/></span>
-                <span className="ds-kpi-content">
-                  <span className="ds-metric-title">{label}</span>
-                  <strong>{value}{unit && <small> {unit}</small>}</strong>
-                  <span className="ds-kpi-footer">
-                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap flex-shrink-0 ${badgeClasses}`}>
-                      <span className="text-[8px]">{badgeIcon}</span>
-                      <span>{badgeText}</span>
-                    </span>
-                    <span className="ds-kpi-note">{note}</span>
-                  </span>
-                </span>
-                <AnalyticsIcon name="chevron" size={13} className="ds-kpi-chevron"/>
-              </button>
+              <DecisionStudioMetricCard key={key} measure={key} label={label} value={value} unit={unit} note={note}
+                available={totals[key]!=null} tone={key==='gap' ? (totals.gap<0?'short':totals.gap>0?'spare':'neutral') : key}
+                badge={<span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap flex-shrink-0 ${badgeClasses}`}>
+                  <span className="text-[8px]">{badgeIcon}</span><span>{badgeText}</span>
+                </span>}
+                onClick={()=>openMetric(key,totals,periodTitle,beforeRows ? summary(beforeRows) : null)}/>
             );
           })}
-        </section>
-    }
-    {bundle && !busy && (imbalance || model.rows.length>0) && <div className={'ds-outlook-grid'+(imbalance?' ds-imbalance-grid':'')}>
+        </section>;
+  const outlook = bundle && !busy && (imbalance || model.rows.length>0) &&
+    <div className={'ds-outlook-grid'+(imbalance?' ds-imbalance-grid':'')}>
       {regionalMap(imbalance?'gap':'capacity')}
       {priorityList}
-    </div>}
-    {bundle && !busy && <section className="ds-panel ds-plan-views" ref={planPanel}>
-      <div className="ds-heading ds-plan-heading"><h2>{imbalance?'Capacity imbalance':'Capacity plan'}</h2>
-        {data.issues.length>0 && <button type="button" className="ds-issues" onClick={onChecks}>Input completeness</button>}
+    </div>;
+  const matrixSettings = <>
+    <label>Location<select aria-label="Matrix location level" value={locationLevel} onChange={e=>setLocationLevel(e.target.value)}>
+      <option value="auto">Auto ({placeLabel})</option><option value="region">Region</option>
+      <option value="area">Area</option><option value="patch">Patch</option>
+    </select></label>
+    <label>{reviewLayout?'Break down by':'Drill by'}<select aria-label="Matrix drill by" value={matrixDrill} onChange={e=>setDrillBy(e.target.value)}>
+      {Object.entries(drillOptions).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+    </select></label>
+    <button type="button" className="ds-drill-link" onClick={()=>setPeriodsOnRows(!periodsOnRows)}>Swap rows and columns</button>
+    {showMatrixChange && <label><input type="checkbox" checked={showPlanValues}
+      onChange={event=>setShowPlanValues(event.target.checked)}/> Show plan values</label>}
+  </>;
+  const planDetails = bundle && !busy && <section className="ds-panel ds-plan-views" ref={planPanel} tabIndex={-1}
+    aria-label={imbalance?'Capacity imbalance details':'Capacity plan details'}>
+      <div className="ds-heading ds-plan-heading"><h2 className={reviewLayout?'ds-workflow-heading':undefined}>
+        {reviewLayout && <span className="ds-chart-icon"><AnalyticsIcon name="table" size={15}/></span>}
+        {reviewLayout?'Plan figures':imbalance?'Capacity imbalance':'Capacity plan'}
+      </h2>
+        {!reviewLayout && data.issues.length>0 && <button type="button" className="ds-issues" onClick={onChecks}>Input completeness</button>}
         <div className="ds-period-switch" role="group" aria-label="Capacity plan view">
-          {[['table','Table'],['trend','Trend'],['matrix','Matrix']].map(([id,label])=><button type="button" key={id}
-            aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
+          {[['table','Table'],['trend','Trend'],['matrix',reviewLayout?'Location × period':'Matrix']].map(([id,label])=><button type="button" key={id}
+            aria-pressed={view===id} onClick={()=>{setInlineMetric(null);setView(id);}}>{label}</button>)}
         </div>
       </div>
       {patchAssessment && <p className="ds-context">
@@ -1533,19 +1622,9 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
           {availableMeasures.map(([id,label])=><option key={id} value={id}>{label}</option>)}
         </select></label>
         {periodSwitch('Capacity plan period')}
-        {view==='matrix' && <>
-          <label>Location<select aria-label="Matrix location level" value={locationLevel} onChange={e=>setLocationLevel(e.target.value)}>
-          <option value="auto">Auto ({placeLabel})</option><option value="region">Region</option>
-            <option value="area">Area</option><option value="patch">Patch</option>
-          </select></label>
-          <label>Drill by<select aria-label="Matrix drill by" value={matrixDrill} onChange={e=>setDrillBy(e.target.value)}>
-            {Object.entries(drillOptions).map(([id,label])=><option key={id} value={id}>{label}</option>)}
-          </select></label>
-          <button type="button" className="ds-drill-link" onClick={()=>setPeriodsOnRows(!periodsOnRows)}>
-            Swap rows and columns</button>
-          {showMatrixChange && <label><input type="checkbox" checked={showPlanValues}
-            onChange={event=>setShowPlanValues(event.target.checked)}/> Show plan values</label>}
-        </>}
+        {view==='matrix' && (reviewLayout ? <details className="ds-workflow-table-options">
+          <summary>Table options</summary><div>{matrixSettings}</div>
+        </details> : matrixSettings)}
         {view==='matrix' && measure==='gap' && <label className="ds-shortfalls-toggle"><input type="checkbox" checked={shortfallsOnly}
           onChange={event=>setShortfallsOnly(event.target.checked)}/> {showMatrixChange?'Shortfall in either plan':'Shortfalls only'}</label>}
       </div>}
@@ -1567,7 +1646,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
           <span><b>—</b> Unavailable</span></div>
         {showMatrixChange && matrixRows.length>0 && !matrixRows.some(row=>row.cells.some(cell=>cell.value!=null)) &&
           <p className="ds-context">The plans have no comparable values for this measure and scope.
-            {' '}Choose No baseline to review the selected plan figures.</p>}
+            {' '}{reviewLayout?'Clear the comparison to review the current plan only.':'Choose No baseline to review the selected plan figures.'}</p>}
         {matrixRows.length && matrixPeriods.length ? <div className="ds-scroll ds-imbalance-matrix" tabIndex="0"
           data-measure={measure} data-show-delta={showMatrixChange}
           aria-label={measureLabel+' matrix'} aria-describedby="ds-matrix-keyboard-help">
@@ -1580,12 +1659,12 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
         </div> : <p className="ds-context">{measure==='gap' && shortfallsOnly?'No assessed shortfalls in this scope.':'No planning periods in this scope.'}</p>}
       </>}
       {view==='table' && <>
-        <div className="ds-plan-view-controls"><label>Group by <select aria-label="Group by" value={groupBy} onChange={e=>setGroupBy(e.target.value)}>
+        <div className="ds-plan-view-controls"><label>Group by <select aria-label="Group by" value={groupBy} onChange={e=>{setInlineMetric(null);setGroupBy(e.target.value);}}>
           <option value="month">Month</option><option value="quarter">Quarter</option><option value="geography">Geography</option>
           <option value="skill">Skill</option><option value="week">Week</option>
         </select></label>
           <label className="ds-shortfalls-toggle"><input type="checkbox" checked={allColumns}
-            onChange={event=>setAllColumns(event.target.checked)}/> All {availableMeasures.length} measures</label>
+            onChange={event=>setAllColumns(event.target.checked)}/> {reviewLayout?'Show all measures':'All '+availableMeasures.length+' measures'}</label>
         </div>
         {visibleRows.length ? <>
           <div className="ds-gap-key" aria-label="Gap column key">
@@ -1602,9 +1681,135 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
       </>}
       {totals.unallocated!==0 && <p className="ds-context">{format(totals.unallocated)} h of capacity adjustments held at region level.</p>}
       {comparisonEnabled && baselineId!==scenarioId && !baseline && <p className="ds-context">Baseline unavailable. Showing the selected plan.</p>}
-      {view==='table' && beforeRows && <p className="ds-context">Gap change compares matching assessed groups. Direction is selected plan minus baseline.</p>}
+      {view==='table' && beforeRows && <p className="ds-context">Gap change compares matching assessed groups. Direction is selected plan minus {reviewLayout?'comparison plan':'baseline'}.</p>}
+    </section>;
+  const planReady = !!bundle && !busy;
+  const chooseWorkflow = next => {
+    setWorkflow(next);
+    setInlineMetric(null);
+    if (next==='compare' || next==='shortfalls') {
+      setMeasure('gap');
+      setInterval(next==='shortfalls'?'week':'month');
+      setFocusedPeriod('');
+      setView('matrix');
+      setShortfallsOnly(next==='shortfalls');
+    } else if (next==='data') {
+      setView('table');
+      setShortfallsOnly(false);
+    }
+  };
+  const workflows = [
+    ['shortfalls','Find a shortage','See which weeks and locations need cover.','alert'],
+    ['explain','Explain a gap','See available hours, required hours and the evidence behind them.','scale'],
+    ['compare','Compare two plans','See both plan values and the change.','compare'],
+    ['data','Explore plan data','Open the detailed table, map and trend.','table']
+  ];
+  const workflowActions = <section className={'av-area-nav ds-workflow-actions'+(taskReview?' ds-workflow-task-picker':'')} aria-label="Planning tasks">
+    {workflows.filter(([id])=>!tableReview || id!=='data').map(([id,label,description,icon])=><button type="button" key={id}
+      aria-current={workflow===id?'page':undefined} onClick={()=>chooseWorkflow(id)}>
+      <span className="ds-chart-icon"><AnalyticsIcon name={icon} size={16}/></span><span><strong>{label}</strong>
+        {taskReview && <small>{description}</small>}</span><AnalyticsIcon name="chevron" size={14}/>
+    </button>)}
+  </section>;
+  const beforeTotals = React.useMemo(()=>beforeRows ? A.planningSummary(beforeRows,level,assumptions) : null,
+    [A,beforeRows,level,assumptions]);
+  const impact = React.useMemo(()=>reviewLayout && beforeTotals ? A.planningImpact(beforeTotals,totals,geographyChanges,assumptions,false) : null,
+    [A,reviewLayout,beforeTotals,totals,geographyChanges,assumptions]);
+  const comparisonOverview = (comparisonReview || comparisonEnabled) && <section className="ds-panel ds-workflow-comparison"
+    aria-label="Compare plans">
+    <div className="ds-heading"><h2 className="ds-workflow-heading"><span className="ds-chart-icon"><AnalyticsIcon name="compare" size={15}/></span>Compare plans</h2>
+      {baselinePicker}
+      {comparisonEnabled && <button type="button" className="ds-drill-link" onClick={()=>{
+        setComparisonEnabled(false);setInlineMetric(null);
+      }}>Clear comparison</button>}
+    </div>
+    {impact && planReady && <dl className="ds-workflow-comparison-values">
+      <div><dt>Comparison plan · {baselineId}</dt><dd>{gapLabel(impact.gapBefore)}</dd></div>
+      <div><dt>Current plan · {scenarioId}</dt><dd>{gapLabel(impact.gapAfter)}</dd></div>
+      <div><dt>Change in net gap</dt><dd data-tone={impact.delta>0?'positive':impact.delta<0?'negative':undefined}>
+        {impact.delta==null ? 'Unavailable' : signedHours(impact.delta)+' h'}
+      </dd></div>
+    </dl>}
+    {impact && planReady && <div className="ds-workflow-scope-note">
+      <p className="ds-context">{impact.delta==null ? 'There are no comparable net gaps for the selected scope.'
+        : 'Current minus comparison plan, for matched locations, skills and weeks.'}</p>
+      {impact.delta!=null && <button type="button" className="ds-drill-link"
+        onClick={()=>openMetric('gap',totals,'Change in net gap',beforeTotals,null,{value:impact.delta})}>Explain the change</button>}
+    </div>}
+    {!impact && <p className="ds-context">{comparisonEnabled && baselineId!==scenarioId
+      ? busy ? 'Reading the comparison plan…' : 'The comparison plan is unavailable. Choose another plan to compare.'
+      : 'Choose a comparison plan to compare the same location, skill and period.'}</p>}
+  </section>;
+  const workflowSummary = planReady && model.rows.length>0 && <section className="ds-panel ds-workflow-summary"
+    aria-label="Capacity summary">
+    <div className="ds-heading"><h2 className="ds-workflow-heading"><span className="ds-chart-icon"><AnalyticsIcon name="scale" size={15}/></span>
+      {workflow==='explain'?'What is behind the gap?':'Capacity for this scope'}</h2>
+      {workflow==='explain' && <button type="button" className="ds-drill-link" onClick={()=>setDriverOpen(true)}>Explore drivers</button>}
+    </div>
+    <div className="ds-outlook-metrics ds-workflow-metrics">
+      {[
+        ['gap','Net gap',gapLabel(totals.gap),totals.gap,totals.gap<0?'short':totals.gap>0?'spare':'neutral'],
+        ['shortage','Gross shortfall',format(totals.grossShortfall),totals.grossShortfall,totals.grossShortfall>0?'short':'neutral'],
+        ['capacity','Available hours',format(totals.capacity),totals.capacity],
+        ['demand','Required hours',format(totals.demand),totals.demand]
+      ].map(([key,label,value,raw,tone])=><DecisionStudioMetricCard key={key} measure={key} label={label} value={value}
+        unit={key!=='gap' && raw!=null?'h':undefined} available={raw!=null} tone={tone}
+        onClick={()=>key==='shortage' ? chooseWorkflow('shortfalls') : openMetric(key,totals,periodTitle,beforeTotals)}/>)}
+    </div>
+    <p className="ds-context">Net gap is available hours minus required hours. Gross shortfall shows hours still needed in individual locations or weeks.</p>
+    {totals.partial && <p className="ds-context">Partial assessment. Open a figure to see what could be assessed.</p>}
+  </section>;
+  const defaultInlineRow = tableReview && view==='table' ? visibleRows.find(row=>row.report.gap<0) || visibleRows[0] : null;
+  const reading = inlineMetric || (defaultInlineRow && metricSelection('gap',defaultInlineRow.report,defaultInlineRow.title,defaultInlineRow.before));
+  const readingValue = (report,key) => key==='gap' ? gapLabel(report.gap) : decisionValue(key,A.planningMeasures(report)[key],format);
+  const inlineDetails = tableReview && planReady && <aside className="ds-panel ds-workflow-inspector" aria-label="Selected figure details">
+    <div className="ds-heading"><h2 className="ds-workflow-heading"><span className="ds-chart-icon"><AnalyticsIcon name="file" size={15}/></span>
+      <span aria-live="polite">{reading ? reading.title : 'Selected figure'}</span>
+    </h2></div>
+    {reading ? <>
+      <p className="ds-context">{decisionMeasure(reading.key)[1]} · {reading.scope || 'Current filters'}</p>
+      <dl>
+        <div><dt>{reading.sourceBundle?'Comparison plan':'Current plan'}</dt>
+          <dd>{reading.detail ? decisionValue(reading.key,reading.detail.planValue,format)
+            : reading.impact ? gapLabel(reading.impact.gapAfter) : readingValue(reading.report,reading.key)}</dd></div>
+        {reading.before && <>
+          <div><dt>Comparison plan</dt><dd>{reading.detail ? decisionValue(reading.key,reading.detail.baseValue,format)
+            : reading.impact ? gapLabel(reading.impact.gapBefore) : readingValue(reading.before,reading.key)}</dd></div>
+          <div><dt>Change</dt><dd>{decisionChange(reading.key,reading.detail?.value ?? (reading.impact ? reading.impact.delta
+            : A.planningMeasureChange(reading.before,reading.report,reading.key,geographyChanges,assumptions)),format)}</dd></div>
+        </>}
+        {reading.key==='gap' && <>
+          <div><dt>Available hours</dt><dd>{decisionValue('capacity',reading.report.capacity,format)}</dd></div>
+          <div><dt>Required hours</dt><dd>{decisionValue('demand',reading.report.demand,format)}</dd></div>
+        </>}
+      </dl>
+      <button type="button" className="ds-evidence-action" onClick={()=>openMetric(reading.key,reading.report,reading.title,
+        reading.before,reading.detail,reading.matrixChange,reading.sourceBundle)}>View breakdown and records</button>
+    </> : <p className="ds-context">Select a figure to see its details here.</p>}
+  </aside>;
+  const mapExplorer = planReady && (imbalance || model.rows.length>0) && <details className="ds-panel ds-workflow-map">
+    <summary>Map and trend</summary>{regionalMap(imbalance || workflow==='shortfalls'?'gap':'capacity')}
+  </details>;
+  const showData = tableReview || imbalance || ['shortfalls','compare','data'].includes(workflow);
+  const showSummary = (reviewLayout==='glance' && !imbalance && (!workflow || workflow==='shortfalls')) || workflow==='explain';
+  const workflowBody = reviewLayout && <>
+    {workflowFilters}
+    {showSummary && workflowSummary}
+    {workflowActions}
+    {comparisonOverview}
+    {planReady && !model.rows.length && <section className="ds-panel">
+      <h2>{data.weeks.length?'No results for these filters':'No forecast weeks for this plan'}</h2>
+      <p className="ds-context">{data.weeks.length?'Change the location, skill or period, or reset filters to see the full plan.'
+        : 'Choose a published plan or a draft with demand and staffing inputs.'}</p>
     </section>}
-    {imbalance && driverOpen && <DecisionStudioDriversDrawer A={A} V={V} report={totals} assumptions={assumptions}
+    {planReady && (imbalance || workflow==='shortfalls' || workflow==='explain') && priorityList}
+    {showData && (tableReview && planDetails ? <div className="ds-workflow-table">{planDetails}{inlineDetails}</div> : planDetails)}
+    {mapExplorer}
+    {planReady && <div className="ds-workflow-footer"><button type="button" className="ds-drill-link" onClick={onChecks}>Check input completeness</button></div>}
+  </>;
+  return <>
+    {reviewLayout ? workflowBody : <>{filters}{metricsOverview}{outlook}{planDetails}</>}
+    {(imbalance || reviewLayout) && driverOpen && <DecisionStudioDriversDrawer A={A} V={V} report={totals} assumptions={assumptions}
       format={format} bundle={bundle} scope={driverScope} gapLabel={gapLabel} onClose={()=>setDriverOpen(false)}/>}
     {metric && (metric.detail ? <DecisionStudioBreakdownEvidence key={metric.title} A={A} V={V} metric={metric} format={format}
       bundle={bundle} baseline={baseline} assumptions={assumptions} onClose={()=>setMetric(null)}/>
@@ -2455,6 +2660,8 @@ function AnalyticsWorkspace({
   comparisonScenarioId,
   presentation:activePresentation,
   onPresentationChange,
+  reviewLayout,
+  onReviewLayoutChange,
   scenariosCacheBundles = {},
   onCacheFinalBundle
 }) {
@@ -2544,7 +2751,9 @@ function AnalyticsWorkspace({
     const previous = filterHistory.current.pop();
     if (previous) setFilterState(previous);
   };
-  React.useEffect(() => {filterHistory.current=[];setFilterState({...clearScope});}, [scenarioId]);
+  React.useEffect(() => {
+    if (!reviewLayout) {filterHistory.current=[];setFilterState({...clearScope});}
+  }, [scenarioId, reviewLayout]);
   React.useEffect(() => {
     window.CAPACITY_ANALYTICS_SESSION = {
       runs,
@@ -3919,11 +4128,14 @@ function AnalyticsWorkspace({
   const detailRows = detail?.rows || [],
     visibleDetail = detailRows.filter(r => JSON.stringify(r.raw).toLowerCase().includes(sourceSearch.toLowerCase()));
 
-  return <div className="analytics-workspace ds-workspace pb-8">
-        <DecisionStudioNavigation presentation={presentation} onNavigate={navigate}/>
+  return <div className="analytics-workspace ds-workspace pb-8" data-review-layout={reviewLayout}>
+        {reviewLayout ? <DecisionStudioReviewHeader layout={reviewLayout} onLayoutChange={layout=>{
+          if (layout!==reviewLayout) {setDetail(null);onReviewLayoutChange(layout);}
+        }} presentation={presentation} onNavigate={navigate}/> :
+          <DecisionStudioNavigation presentation={presentation} onNavigate={navigate}/>}
         <div id="analytics-presentation-panel">
         {planningView && <DecisionStudioOverview A={A} V={V} data={data} bundle={bundle} scenarios={scenarios}
-          presentation={presentation}
+          presentation={presentation} reviewLayout={reviewLayout}
           scenarioId={scenarioId} setScenarioId={setScenarioId} filter={filter} setFilter={setFilter} clearScope={clearScope}
           baseline={baseline} baselineId={baselineId} setBaselineId={setBaselineId} baseData={baseData} geographyChanges={geographyChanges}
           comparisonEnabled={comparisonEnabled} setComparisonEnabled={setComparisonEnabled}

@@ -127,6 +127,41 @@ console.log(`PASS: ${count} investigation renderers, source/diff/issue dialogs a
 }
 
 {
+    const context = vm.createContext({React,window:{CapacityAnalytics:A},console,URL,Blob});
+    for (const code of [chartJsx,detailsJsx,forecastJsx,jsx]) vm.runInContext(code,context);
+    const layouts = context.window.DecisionStudioReviewLayouts;
+    assert.deepEqual(Object.keys(layouts),['glance','tasks','table']);
+    for (const id of Object.keys(layouts)) {
+        const html = renderToStaticMarkup(React.createElement(context.DecisionStudioOverview,{
+            A,V:context.window.AnalyticsViz,data:d,bundle,scenarios:{...scenarios,Baseline:{}},
+            scenarioId:bundle.scenarioId,filter:{},baseData:d,assumptions:A.defaults,presentation:'summary',reviewLayout:id
+        }));
+        assert.ok(html.includes('Planning filters'),id);
+        assert.ok(html.includes('ds-filter-pill'),id);
+        assert.ok(html.includes('Map and trend'),id);
+        assert.ok(html.includes('Check input completeness'),id);
+        if (id==='glance') {
+            assert.ok(html.includes('aria-label="Capacity summary"'));
+            assert.ok(html.includes('Gross shortfall'));
+            assert.ok(html.includes('ds-outlook-metric glow-card diff-kpi-card-capacity'));
+            assert.ok(html.includes('ds-outlook-metric glow-card diff-kpi-card-demand'));
+        }
+        if (id==='tasks') {
+            assert.ok(html.includes('ds-workflow-task-picker'));
+            assert.ok(html.includes('av-area-nav ds-workflow-actions'));
+            assert.ok(html.includes('Find a shortage'));
+            assert.ok(!html.includes('aria-label="Capacity plan view"'));
+        }
+        if (id==='table') {
+            assert.ok(html.includes('aria-label="Capacity plan table"'));
+            assert.ok(html.includes('aria-label="Selected figure details"'));
+            assert.ok(html.includes('View breakdown and records'));
+        }
+    }
+    console.log('PASS: three full-app designs render their own first step and retain access to planning evidence');
+}
+
+{
     const states = [], refs = [];
     let stateIndex = 0, refIndex = 0;
     const fake = {...React,
@@ -141,7 +176,10 @@ console.log(`PASS: ${count} investigation renderers, source/diff/issue dialogs a
         },
         useEffect(){},useMemo:fn=>fn(),useCallback:fn=>fn
     };
-    const context = vm.createContext({React:fake,window:{},document:{getElementById:()=>null},AnalyticsWorkspace:()=>null,console});
+    const browser = {location:new URL('http://localhost/'),history:{replaceState(_,__,url){browser.location=url;}}};
+    const context = vm.createContext({React:fake,window:browser,URL,URLSearchParams,
+        document:{getElementById:()=>null},AnalyticsWorkspace:()=>null,console});
+    vm.runInContext(jsx,context);
     vm.runInContext(babel.transformSync(fs.readFileSync('static/react_app.js','utf8'),{presets:[[preset,{runtime:'classic'}]]}).code,context);
     const renderApp = () => {stateIndex=0;refIndex=0;return context.ModernCapacityApp();};
     function find(node,predicate) {
@@ -161,16 +199,29 @@ console.log(`PASS: ${count} investigation renderers, source/diff/issue dialogs a
     app = renderApp();
     assert.equal(workspace(app).props.presentation,'summary');
     const submenu = find(app,node=>node.props?.id==='capacity-navigation-decision_studio');
-    navigationItem(submenu,'Imbalances').props.onClick({stopPropagation(){}});
+    navigationItem(submenu,'Shortages').props.onClick({stopPropagation(){}});
     app = renderApp();
     assert.equal(workspace(app).props.presentation,'imbalance');
-    assert.equal(navigationItem(app,'Imbalances').props['aria-current'],'page');
+    assert.equal(navigationItem(app,'Shortages').props['aria-current'],'page');
     workspace(app).props.onPresentationChange('summary');
     app = renderApp();
-    assert.equal(navigationItem(app,'Capacity Drilldown').props['aria-current'],'page');
+    assert.equal(navigationItem(app,'Plan review').props['aria-current'],'page');
     navigationItem(app,'Inputs & Parameters').props.onClick();
     app = renderApp();
     assert.ok(find(app,node=>node.props?.id==='capacity-navigation-inputs'));
     assert.equal(navigationItem(app,'Scenario & Inputs').props['aria-current'],'page');
-    console.log('PASS: Decision Studio sidebar opens and highlights Capacity Imbalance, with the same submenu behavior as Inputs & Parameters');
+    for (const id of Object.keys(browser.DecisionStudioReviewLayouts)) {
+        states.length=0;
+        refs.length=0;
+        browser.location.searchParams.set('studio-layout',id);
+        app = renderApp();
+        assert.equal(workspace(app).props.reviewLayout,id);
+        assert.equal(workspace(app).props.presentation,'summary');
+    }
+    workspace(app).props.onReviewLayoutChange('tasks');
+    app = renderApp();
+    assert.equal(workspace(app).props.reviewLayout,'tasks');
+    assert.equal(workspace(app).props.presentation,'summary');
+    assert.equal(browser.location.searchParams.get('studio-layout'),'tasks');
+    console.log('PASS: full-app links and design changes, Decision Studio and Inputs & Parameters sidebar navigation');
 }
