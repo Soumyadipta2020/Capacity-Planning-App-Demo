@@ -121,7 +121,7 @@ function AnalyticsPlanSummary({model, demand, onExplore, onFocus, scenario, load
   </section>;
 }
 
-function AnalyticsWorkloadOutlook({report:r, planningDate, onDateChange, onExplore, onSource, mode='all'}) {
+function AnalyticsWorkloadOutlook({report:r, baselineReport, planningDate, onDateChange, onExplore, onSource, mode='all'}) {
   const n = v => v===null || v===undefined ? 'Unavailable' : Number(v).toLocaleString('en-GB',{maximumFractionDigits:1});
   const date = v => new Date(v+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
   const checks=r.readiness.filter(x=>!x.ready).length;
@@ -141,8 +141,38 @@ function AnalyticsWorkloadOutlook({report:r, planningDate, onDateChange, onExplo
     <details className="av-plan-help"><summary>Weekly detail and how this is calculated</summary><div><table className="av-outlook-table"><caption>Four calendar weeks from the planning week</caption><thead><tr><th scope="col">Week starting</th><th scope="col">Forecast jobs</th></tr></thead><tbody>{r.next4.map(w=><tr key={w.week}><td>{date(w.week)}</td><td>{w.jobs===null?'Not submitted':n(w.jobs)}</td></tr>)}</tbody></table><p>Only valid, dated, nonduplicate demand records are counted. {r.excludedDemandRows} invalid, duplicate or undated demand rows were excluded in the current filters. A missing week is unknown; an explicitly submitted zero remains zero. Date, region, patch and skill filters all apply. Peak uplift uses submitted upcoming weeks only.</p></div></details>
     <details className="av-plan-help"><summary>When should we act? Shortages and cover withdrawal</summary><section className="av-plan-next av-capacity-next" aria-label="Capacity action outlook"><div><h3>When should we act?</h3><p>{!r.assessedGroups?'No upcoming groups can be assessed for capacity. Resolve the data checks before deciding that the plan has enough cover.':r.firstShortage?`First assessed shortage: week starting ${date(r.firstShortage)} (${r.weeksToFirst} weeks from the planning week).`:'No shortage was found in assessed upcoming groups under current assumptions.'} {r.unassessedGroups} upcoming groups remain unassessed.</p>{r.firstShortage&&<p>Assumed time to full effect: recruitment {n(r.leadWeeks.recruitment)} weeks including ramp-up; training {n(r.leadWeeks.training)} weeks; support {n(r.leadWeeks.support)} weeks. {r.weeksToFirst<r.leadWeeks.recruitment?'The first shortage arrives before the assumed recruitment ramp can finish. Review a faster response.':'Check that recruitment and other commitments can be delivered on time.'} These are planning assumptions, not confirmed commitments.</p>}<p><strong>Persistent shortages:</strong> {!r.assessedGroups?'Unavailable.':r.persistent.length?`${r.persistent.length} region/skill groups have at least two consecutive assessed shortage weeks. The longest run is ${r.persistent[0].longest} weeks in ${r.persistent[0].region} / ${r.persistent[0].skill}.`:'No consecutive shortage run found in assessed upcoming groups.'}</p><p><strong>If overtime and contractor cover disappear:</strong> {r.additionalShortage===null?'Impact is unavailable until explicit cover fields and assessable capacity are present.':`${n(r.additionalShortage)} additional shortage hours across the same ${r.assessedGroups} assessed groups. This removes modeled overtime and contractors together; it does not predict supplier failure.`}</p></div><div className="av-plan-actions"><button type="button" onClick={()=>onExplore('readiness','deficits')}>Review shortages</button><button type="button" onClick={()=>onExplore('readiness','support')}>Review extra cover</button><button type="button" onClick={()=>onExplore('choices','actions')}>Compare possible responses</button></div></section></details>
     </>}
-    {mode!=='workload'&&<details className="av-plan-help av-readiness-checks" open={mode==='checks'}><summary>{r.readiness.length-checks}/{r.readiness.length} checks passed · {checks} to review</summary><div><p className="av-dashboard-footnote">Compatibility checks · Data accuracy and capacity are not certified.</p><ul>{r.readiness.map(c=><li key={c.source}><details className="av-check-row"><summary><span className="av-check-symbol" data-ready={c.ready}>{c.ready?'✓':'!'}</span><strong>{c.title}</strong><span className="av-check-status" data-ready={c.ready}>{c.ready?'Passed':'Review'}</span><span className="av-check-details">Details</span></summary><div><p>{c.detail}</p><button type="button" onClick={()=>onSource(c.source)}>Inspect {c.title.toLowerCase()}</button></div></details></li>)}</ul></div></details>}
+    {mode!=='workload' && (baselineReport ? <DecisionStudioReadiness report={r} baseline={baselineReport} onSource={onSource}/>
+      : <details className="av-plan-help av-readiness-checks" open={mode==='checks'}><summary>{r.readiness.length-checks}/{r.readiness.length} checks passed · {checks} to review</summary><div><p className="av-dashboard-footnote">Compatibility checks · Data accuracy and capacity are not certified.</p><ul>{r.readiness.map(c=><li key={c.source}><details className="av-check-row"><summary><span className="av-check-symbol" data-ready={c.ready}>{c.ready?'✓':'!'}</span><strong>{c.title}</strong><span className="av-check-status" data-ready={c.ready}>{c.ready?'Passed':'Review'}</span><span className="av-check-details">Details</span></summary><div><p>{c.detail}</p><button type="button" onClick={()=>onSource(c.source)}>Inspect {c.title.toLowerCase()}</button></div></details></li>)}</ul></div></details>)}
   </section>;
+}
+
+function DecisionStudioReadiness({report,baseline,onSource}) {
+  const key = check=>JSON.stringify([check.source,check.title]);
+  const selected = new Map(report.readiness.map(check=>[key(check),check]));
+  const previous = new Map(baseline.readiness.map(check=>[key(check),check]));
+  const shared = [...selected.keys()].filter(id=>previous.has(id));
+  const passed = checks=>[...checks.values()].filter(check=>check.ready).length;
+  const change = shared.length ? shared.reduce((total,id)=>total+Number(selected.get(id).ready)-Number(previous.get(id).ready),0) : null;
+  const status = check=>check ? check.ready?'Passed':'Review' : 'Unavailable';
+  const format = value=>new Intl.NumberFormat('en-GB').format(value);
+  return <div className="ds-drill-section">
+    <p>Checks passed · Selected plan {passed(selected)}/{selected.size} · Baseline {passed(previous)}/{previous.size}
+      {' · '}Change {change==null ? 'Unavailable' : decisionSigned(change,format)+' across '+shared.length+' shared checks'}</p>
+    <div className="ds-scroll" tabIndex="0" aria-label="Input checks by plan">
+      <table><thead><tr><th scope="col">Check</th><th scope="col">Selected plan</th>
+        <th scope="col">Baseline</th><th scope="col">Change</th></tr></thead>
+        <tbody>{[...new Map([...selected,...previous])].map(([id,check])=>{
+          const plan = selected.get(id), base = previous.get(id);
+          return <tr key={id}><th scope="row">{check.title}</th>
+            {[[plan,'plan','selected plan'],[base,'baseline','baseline']].map(([side,id,label])=><td key={id}>
+              <strong>{status(side)}</strong>{side && <><p>{side.detail}</p>
+                <button type="button" className="ds-drill-link" onClick={()=>onSource(side.source,undefined,id)}>Inspect {label} records</button></>}
+            </td>)}
+            <td>{plan && base ? plan.ready===base.ready ? 'No change' : plan.ready ? 'Now passes' : 'Now needs review' : 'Unavailable'}</td>
+          </tr>;
+        })}</tbody></table>
+    </div>
+  </div>;
 }
 
 const ANALYTICS_QUESTIONS = {
@@ -223,54 +253,513 @@ function DecisionStudioPeriodControls({A, weeks, filter, setFilter}) {
   </div>;
 }
 
-function DecisionStudioMonthlyWorkload({A, V, data, filter, setFilter}) {
-  const groups = new Map();
-  if (data.isFinalData && Array.isArray(data.monthlyFinalRows) && data.monthlyFinalRows.length) {
-    for (const row of data.monthlyFinalRows) {
-      if (row.flag !== 'Demand Hours') continue;
-      const g = data.geography.get(row.patch) || { area: '', region: 'Unmapped' };
-      const scopedRow = { patch: row.patch, area: g.area, region: g.region, skill: row.skill.toUpperCase(), week: row.weekcomm };
-      if (!A.inScope(scopedRow, filter)) continue;
-      const period = row.weekcomm.slice(0, 7);
-      groups.set(period, (groups.get(period) || 0) + (row.value || 0));
+function DecisionStudioMonthlyWorkload({A, V, data, baseline, filter, setFilter}) {
+  const collect = source=>{
+    const groups = new Map();
+    const add = (period,row,value)=>{
+      if (value==null || !A.inScope(row,filter)) return;
+      if (!groups.has(period)) groups.set(period,{total:0,groups:new Set()});
+      const month = groups.get(period);
+      month.total += value;
+      month.groups.add(JSON.stringify([row.region,row.area,row.patch,row.skill]));
+    };
+    if (data.isFinalData) {
+      for (const row of source.monthlyFinalRows || []) {
+        if (row.flag!=='Demand Hours') continue;
+        const place = source.geography.get(row.patch);
+        add(row.weekcomm.slice(0,7),{patch:row.patch,area:place?.area,region:place?.region || 'Unmapped',
+          skill:row.skill.toUpperCase(),week:row.weekcomm},row.value);
+      }
+    } else {
+      for (const row of source.facts.demand_input || []) {
+        if (row.week) add(A.calendarPeriod(row.week),row,row.jobs);
+      }
     }
-  } else {
-    for (const row of data.facts.demand_input || []) {
-      if (!row.week || row.jobs===null || !A.inScope(row,filter)) continue;
-      const period = A.calendarPeriod(row.week);
-      groups.set(period,(groups.get(period) || 0)+row.jobs);
-    }
-  }
-  const chart = [...groups].sort(([a],[b])=>a.localeCompare(b)).map(([key,jobs])=>({key,label:decisionPeriodLabel(key,true),jobs}));
-  return <div className="ds-overview-chart">
-    <V.Trend title="Forecast work by month" subtitle="Demand hours from es_powerbi_model_checker_plan (period = M)"
-      data={chart} series={[{key:'jobs',label:'Demand hours',bar:true,color:'#6595e8'}]} unit="h"
-      actionLabel="Select a month" onSelect={row=>setFilter({...filter,...A.calendarBounds(row.key)})}/>
-  </div>;
+    return groups;
+  };
+  const selected = collect(data), base = baseline && collect(baseline);
+  const chart = [...new Set([...selected.keys(),...(base?.keys() || [])])].sort().map(key=>{
+    const plan = selected.get(key), previous = base?.get(key);
+    const comparable = plan && previous && plan.groups.size===previous.groups.size &&
+      [...plan.groups].every(group=>previous.groups.has(group));
+    return {key,label:decisionPeriodLabel(key,true),jobs:plan?.total,baseline:previous?.total,
+      change:comparable ? decisionDifference(previous.total,plan.total) : null};
+  });
+  const label = data.isFinalData ? 'Demand hours' : 'Forecast jobs';
+  return <DecisionStudioResponsiveTrend Trend={V.Trend} title="Forecast work by month"
+      comparison={base ? [{label,plan:'jobs',baseline:'baseline',change:'change'}] : undefined}
+      subtitle={base?'Change uses matching locations and skills':label+' by planning month'}
+      data={chart} series={[{key:'jobs',label:base?'Selected plan':label,bar:true,color:'var(--ds-chart-plan)'},
+        ...(base ? [decisionBaselineSeries(),decisionDeltaSeries()] : [])]} unit={data.isFinalData?'h':'jobs'} signed={!!base}
+      actionLabel="Select a month" onSelect={row=>setFilter({...filter,...A.calendarBounds(row.key)})}/>;
 }
 
-function DecisionStudioResponsiveTrend({Trend, data, measure, ...props}) {
+function decisionStudioTrendLayout(series,groups,count,width) {
+  if (!groups?.length) return {series,panels:[]};
+  // Grouped columns need enough horizontal space for both plans in each period.
+  const paired = count<=8 && (width-80)/Math.max(1,count)>=28;
+  const changes = groups.map(group=>group.change).filter(Boolean);
+  const panels = groups.flatMap(({label,plan,baseline,marker})=>paired
+    ? [{label,keys:[plan,baseline,marker],scale:'plans',signed:true}]
+    : [{label:label+' · Selected plan',keys:[plan,marker],scale:'plans',signed:true,height:80},
+      {label:label+' · Baseline',keys:[baseline],scale:'plans',signed:true,height:80}]);
+  if (changes.length) panels.push({label:'Change vs baseline',keys:changes,scale:'change',signed:true,height:88});
+  return {panels,series:series.map(s=>s.marker ? s : {...s,bar:changes.includes(s.key) || paired,fill:false})};
+}
+
+function DecisionStudioResponsiveTrend({Trend, data, measure, fill = false, series, comparison, ...props}) {
   const container = React.useRef(null);
-  const [width,setWidth] = React.useState(700);
+  const [plot,setPlot] = React.useState({width:700,height:276});
+  const layout = decisionStudioTrendLayout(series,comparison,data.length,plot.width);
+  const split = layout.panels.length>0;
   React.useEffect(()=>{
-    const plot = container.current?.querySelector('svg.av-trend-svg');
-    if (!plot || typeof ResizeObserver==='undefined') return;
-    const observer = new ResizeObserver(([entry])=>setWidth(Math.max(240,Math.round(entry.contentRect.width))));
-    observer.observe(plot);
+    const svg = container.current?.querySelector('svg.av-trend-svg');
+    if (!svg || typeof ResizeObserver==='undefined') return;
+    const observer = new ResizeObserver(([{contentRect}])=>{
+      const width = Math.max(240,Math.round(contentRect.width));
+      const height = fill && !split ? Math.max(140,Math.round(contentRect.height)) : 276;
+      setPlot(current=>current.width===width && current.height===height ? current : {width,height});
+    });
+    observer.observe(svg);
     return ()=>observer.disconnect();
-  },[data.length>0]);
+  },[data.length>0,fill,split]);
   return <div className="ds-overview-chart" data-measure={measure} ref={container}>
-    <Trend data={data} plotWidth={width} {...props}/>
+    <Trend data={data} plotWidth={plot.width} plotHeight={fill && !split ? plot.height : undefined} embedded={fill} {...layout} {...props}/>
   </div>;
 }
 
-function DecisionStudioDemandTrend({Trend, chart, periodSwitch, periodLabel, focusedPeriod, setFocusedPeriod}) {
-  return <DecisionStudioResponsiveTrend Trend={Trend} title="Demand and available capacity"
-      tools={periodSwitch} subtitle="Hours by planning period" actionLabel={'Select a '+periodLabel+' to filter'}
-      data={chart} selectedKey={focusedPeriod} onClearSelection={()=>setFocusedPeriod('')} series={[
-        {key:'demand',label:'Required hours',color:'var(--ds-chart-demand)',bar:true},
-        {key:'capacity',label:'Available capacity',color:'var(--ds-chart-capacity)'}
+function DecisionStudioOutlookTrend({Trend, chart, periodSwitch, periodLabel, focusedPeriod, setFocusedPeriod, imbalance, comparing}) {
+  return <DecisionStudioResponsiveTrend Trend={Trend} title={imbalance ? 'Net imbalance over time' : 'Demand and available capacity'}
+      measure={imbalance ? 'gap' : undefined} fill signed={imbalance || comparing} tools={periodSwitch}
+      comparison={!comparing ? undefined : imbalance
+        ? [{label:'Net gap',plan:'gap',baseline:'gapBaseline',change:'gapChange'}]
+        : [{label:'Required hours',plan:'demand',baseline:'demandBaseline'},
+          {label:'Available capacity',plan:'capacity',baseline:'capacityBaseline'}]}
+      actionLabel={'Select a '+periodLabel+' to filter'} data={chart} selectedKey={focusedPeriod}
+      onClearSelection={()=>setFocusedPeriod('')} series={imbalance ? [
+        {key:'gap',label:comparing?'Selected plan · Net gap':'Net gap (− shortfall, + surplus)',bar:true,signedColors:!comparing,color:'var(--ds-chart-plan)'},
+        ...(comparing ? [decisionBaselineSeries('gapBaseline','Baseline · Net gap'),decisionDeltaSeries('gapChange','Change (Δ) · Net gap')] : [])
+      ] : [
+        {key:'demand',label:comparing?'Selected plan · Required hours':'Required hours',color:'var(--ds-chart-demand)',bar:true},
+        {key:'capacity',label:comparing?'Selected plan · Available capacity':'Available capacity',color:'var(--ds-chart-capacity)',
+          point:comparing?'circle':undefined,fill:!comparing},
+        ...(comparing ? [
+          {...decisionBaselineSeries('demandBaseline','Baseline · Required hours','var(--ds-chart-demand-baseline)'),
+            bar:true,barFill:'var(--ds-chart-demand-baseline-fill)'},
+          {...decisionBaselineSeries('capacityBaseline','Baseline · Available capacity','var(--ds-chart-capacity-baseline)'),
+            barFill:'var(--ds-chart-capacity-baseline-fill)'}
+        ] : [])
       ]} onSelect={row=>setFocusedPeriod(old=>old===row.key?'':row.key)}/>;
+}
+
+// Basemap simplified from Natural Earth 1:50m Admin 0 Countries (public domain).
+// The labeled anchors are indicative locations for operational planning regions.
+const decisionGreatBritainOutline = [
+  'M144,237L134,243L129,242L126,239L124,238L119,238L120,237L121,236L116,234L108,237L102,231L120,220L123,215L121,206L111,209L118,201L126,197L133,196L137,198L136,195L137,194L142,197L137,192L141,176L136,177L129,166L131,161L134,158L138,157L130,157L123,161L118,160L114,162L112,161L109,160L108,163L106,162L104,159L104,158L104,156L112,144L108,139L109,134L109,133L113,133L112,133L109,131L109,130L110,128L103,135L103,130L104,129L106,126L100,132L97,147L94,147L98,137L96,136L98,126L103,114L96,119L88,115L95,112L93,110L97,102L93,98L97,95L95,93L94,92L95,89L96,88L97,87L104,87L100,82L101,78L106,78L105,72L108,70L115,72L138,69L135,76L123,85L122,86L122,88L124,88L125,88L120,94L134,91L153,91L155,92L157,93L158,96L158,97L146,117L133,123L140,122L144,124L144,126L133,131L126,130L138,133L145,131L152,134L160,142L167,163L176,168L185,177L184,178L183,179L188,189L182,186L176,187L179,187L182,187L188,193L191,196L192,200L187,206L191,209L195,205L203,205L214,212L211,226L206,229L205,233L198,234L201,238L193,241L209,243L209,245L209,248L202,254L190,258L174,258L164,254L165,256L162,258L154,259L154,262L138,259L132,261L128,270L119,267L111,269L105,275L96,274L108,263L119,247L136,247L147,234L146,235Z',
+  'M119,196L120,197L122,197L116,201L113,195L115,194L117,194Z',
+  'M170,24L169,24L168,22L169,19Z',
+  'M165,23L170,25L166,39L166,32L160,29L164,28L161,24L165,21L166,21Z',
+  'M137,59L142,62L133,60L134,57Z',
+  'M105,145L101,144L101,139L104,140Z',
+  'M94,124L88,125L85,125L88,120L86,118L89,117L94,120Z',
+  'M88,134L90,139L86,141L86,137L83,139L83,137Z',
+  'M91,136L89,135L95,129L94,132Z',
+  'M87,75L82,82L84,83L74,90L73,88L77,86L73,84L73,80L79,79L78,77L87,72Z',
+  'M88,96L88,100L96,102L91,107L90,103L85,103L78,97L85,92Z',
+  'M71,92L73,93L71,95L69,95L66,94Z',
+  'M70,105L68,105L68,99L70,99L70,99L70,105Z',
+  'M169,259L166,262L161,260L165,257L168,258Z',
+].join('');
+const decisionNorthernIrelandOutline = 'M87,178L80,179L74,170L69,177L65,177L56,169L62,166L60,163L66,162L71,154L88,151L95,160L92,165L97,164L99,168L96,167L97,173L90,179L88,179Z';
+const decisionIrelandOutline = 'M71,154L66,162L60,163L62,166L56,169L65,177L69,177L74,170L80,179L88,179L85,181L90,206L83,220L85,222L76,224L76,224L75,222L57,232L52,231L53,234L45,238L29,240L34,236L24,238L33,231L21,233L20,231L28,225L20,225L20,224L21,223L30,222L28,218L32,215L46,212L44,211L43,210L41,212L40,213L28,214L35,208L38,202L44,199L34,198L28,196L30,195L25,194L25,191L31,189L28,187L30,185L33,185L33,184L33,183L30,183L28,183L29,178L25,175L33,173L37,173L40,175L42,173L50,174L49,173L48,172L56,165L51,165L46,164L52,159L54,152L64,150L65,153L64,157L65,156L67,155L66,150L69,147L75,150Z';
+const decisionMapViewport = [12,10,210,272];
+const decisionMapMaxZoom = 3.5;
+const decisionMapAspect = decisionMapViewport[2]/decisionMapViewport[3];
+function decisionMapCamera(x,y,zoom,aspect=decisionMapAspect) {
+  const [left,top,fullWidth,fullHeight] = decisionMapViewport;
+  const scale = Math.min(decisionMapMaxZoom,Math.max(1,zoom));
+  const height = Math.max(fullHeight,fullWidth/aspect)/scale, width = height*aspect;
+  const halfWidth = Math.min(fullWidth,width)/2, halfHeight = Math.min(fullHeight,height)/2;
+  return {x:Math.min(left+fullWidth-halfWidth,Math.max(left+halfWidth,x)),
+    y:Math.min(top+fullHeight-halfHeight,Math.max(top+halfHeight,y)),zoom:scale,width,height};
+}
+const decisionMapFull = decisionMapCamera(117,146,1);
+const decisionMapPanKeys = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+const decisionMapLocations = {
+  A: {name:'Scotland & Northern England',x:129,y:122},
+  B: {name:'North West',x:140,y:179},
+  C: {name:'Midlands',x:162,y:212},
+  D: {name:'London & South East',x:186,y:244},
+  E: {name:'South West',x:124,y:256},
+};
+
+// Representative locations for the planning patch names. Used for visual positioning only.
+const decisionPatchCoordinates = {
+  'EA11 Inverness & Aviemore':[-4.22,57.48],
+  'EA12 Aberdeen North':[-2.12,57.18],
+  'EA12 Aberdeen South':[-2.15,57.10],
+  'EA13 Dundee & Perth':[-3.16,56.44],
+  'EA13 Fife':[-3.16,56.19],
+  'EA21 Dunbartonshire & Glasgow North':[-4.32,55.96],
+  'EA21 Stirling & Falkirk':[-3.94,56.12],
+  'EA31 Clyde Coast':[-4.80,55.96],
+  'EA31 Glasgow South & Renfrewshire':[-4.38,55.78],
+  'EA32 South West Ayrshire':[-4.63,55.43],
+  'EA33 Dumfriesshire':[-3.61,55.07],
+  'EA41 East Lothian Coast':[-2.72,55.99],
+  'EB12 Altrincham':[-2.35,53.39],
+  'EB13 Manchester Centre':[-2.24,53.48],
+  'EB14 Stockport':[-2.15,53.40],
+  'EB24 The Wirral':[-3.10,53.35],
+  'EB43 Hereford & Worcs':[-2.45,52.14],
+  'EC11 Cornwall':[-5.05,50.31],
+  'EC13 Devon South':[-3.58,50.49],
+  'EC22 Cheltenham & Gloucester':[-2.10,51.88],
+  'EC31 New Forest':[-1.62,50.89],
+  'EC41 Reading':[-0.97,51.46],
+  'EC62 Essex East':[0.90,51.89],
+  'EC81 Peterborough':[-0.24,52.57],
+  'EC91 Leicester':[-1.13,52.64],
+  'ED11 Chiswick & City':[-0.23,51.50],
+  'ED22 Cobham & Heathrow':[-0.43,51.34],
+  'ED41 Bromley & Dartford':[0.09,51.42],
+  'ED44 Canterbury & Dover':[1.08,51.26]
+};
+
+function decisionPatchMapGeometry() {
+  const points = Object.entries(decisionPatchCoordinates).map(([code,[longitude,latitude]]) =>
+    ({code,x:16+(longitude+10.65)*16,y:12+(61-latitude)*24}));
+  const offsets = [[0,0],[0,-8],[-8,0],[8,0],[0,8],[-8,-8],[8,-8],[-8,8],[8,8],[-16,0],[16,0],[0,16],[0,-16]];
+  const placed = [];
+  return Object.fromEntries(points.map(point => {
+    const [dx,dy] = offsets.find(([x,y]) => placed.every(pin=>Math.hypot(pin.x-point.x-x,pin.y-point.y-y)>=7)) || [0,0];
+    const pin = {x:point.x+dx,y:point.y+dy};
+    placed.push(pin);
+    let polygon = [[0,0],[232,0],[232,290],[0,290]];
+    for (const neighbour of points) {
+      if (point===neighbour) continue;
+      const x = neighbour.x-point.x, y = neighbour.y-point.y;
+      const midpoint = (neighbour.x**2+neighbour.y**2-point.x**2-point.y**2)/2;
+      const distance = vertex => vertex[0]*x+vertex[1]*y-midpoint;
+      const inside = [];
+      for (let i=0;i<polygon.length;i++) {
+        const start = polygon[i], end = polygon[(i+1)%polygon.length];
+        const startDistance = distance(start), endDistance = distance(end);
+        if (startDistance<=0) inside.push(start);
+        if ((startDistance<=0)!==(endDistance<=0)) {
+          const fraction = startDistance/(startDistance-endDistance);
+          inside.push(start.map((coordinate,axis)=>coordinate+fraction*(end[axis]-coordinate)));
+        }
+      }
+      polygon = inside;
+    }
+    const path = 'M'+polygon.map(vertex=>vertex.map(n=>n.toFixed(1)).join(',')).join('L')+'Z';
+    return [point.code,{pin,point,path}];
+  }));
+}
+
+const decisionPatchGeometry = decisionPatchMapGeometry();
+const decisionMapViews = [
+  ['regions','Region pins'],['region-heatmap','Region heatmap'],['pins','Patch pins'],['shading','Patch heatmap']
+];
+const decisionHeatColors = [[207,63,55],[239,172,65],[59,170,93],[55,175,188],[49,104,209]];
+const decisionRgb = channels => 'rgb('+channels.join(', ')+')';
+
+function decisionHeatColor(value,max,signed) {
+  if (value==null) return 'var(--map-missing)';
+  const ratio = max>0 ? value/max : 0;
+  const fraction = Math.max(signed?-1:0,Math.min(1,ratio));
+  const position = (signed ? (1+fraction)/2 : 1-fraction)*(decisionHeatColors.length-1);
+  const index = Math.floor(position);
+  const start = decisionHeatColors[index], end = decisionHeatColors[index+1] || start;
+  return decisionRgb(start.map((channel,axis)=>Math.round(channel+(end[axis]-channel)*(position-index))));
+}
+
+function DecisionStudioRegionMap({A, rows, beforeRows, level, assumptions, geographyChanges, geography, baselineGeography,
+  scope, measure, format, onSelect, tools, trend, view='regions', onViewChange, onFilterPatch}) {
+  const [hoveredCode,setHoveredCode] = React.useState(null);
+  const [selectedCode,setSelectedCode] = React.useState(null);
+  const [savedCamera,setCamera] = React.useState(decisionMapFull);
+  const [mapAspect,setMapAspect] = React.useState(decisionMapAspect);
+  const [dragging,setDragging] = React.useState(false);
+  const canvas = React.useRef(null);
+  const drag = React.useRef(null);
+  const suppressClick = React.useRef(false);
+  const byPatch = view==='pins' || view==='shading';
+  const heatmap = view==='region-heatmap' || view==='shading';
+  const figures = React.useMemo(() => {
+    const groupByLocation = cells => {
+      const groups = new Map();
+      for (const row of cells) {
+        const code = byPatch ? row.patch || '' : row.region || '';
+        if (!groups.has(code)) groups.set(code,[]);
+        groups.get(code).push(row);
+      }
+      return groups;
+    };
+    const current = groupByLocation(rows);
+    const baseline = groupByLocation(beforeRows || []);
+    const codes = [...new Set([...current.keys(),...baseline.keys()])].sort((left,right) =>
+      !left ? 1 : !right ? -1 : left.localeCompare(right));
+    return codes.map(code => {
+      const region = !byPatch && Object.hasOwn(decisionMapLocations,code) ? decisionMapLocations[code] : null;
+      const geometry = byPatch && Object.hasOwn(decisionPatchGeometry,code) ? decisionPatchGeometry[code] : null;
+      const plan = current.get(code) || [], base = baseline.get(code) || [];
+      const report = A.planningSummary(plan,byPatch?'patch':level,assumptions);
+      const before = beforeRows ? A.planningSummary(base,byPatch?'patch':level,assumptions) : null;
+      const comparison = decisionComparison(A,report,before,measure,geographyChanges,assumptions);
+      const location = plan[0] || base[0];
+      return {code,region,geometry,report,before,comparison,value:comparison ? comparison.change : report[measure],area:location?.area,regionCode:location?.region,
+        name:byPatch ? code || 'Without a patch' : region?.name || (code && code!=='Unmapped' ? 'Region '+code : 'Unmapped locations')};
+    });
+  },[A,rows,beforeRows,level,assumptions,geographyChanges,measure,byPatch]);
+  const mode = trend ? 'trend' : 'map';
+  const showMap = mode==='map' && figures.length>0;
+  React.useEffect(()=>{
+    if (!showMap || !canvas.current || typeof ResizeObserver==='undefined') return;
+    const observer = new ResizeObserver(([{contentRect}])=>{
+      if (contentRect.width && contentRect.height) setMapAspect(contentRect.width/contentRect.height);
+    });
+    observer.observe(canvas.current);
+    return ()=>observer.disconnect();
+  },[showMap]);
+  const gap = measure==='gap';
+  const signed = gap || !!beforeRows;
+  const mapTitle = (gap ? 'Capacity imbalance' : 'Available capacity') + (byPatch ? ' by patch' : ' by region');
+  const title = trend ? (gap ? 'Net imbalance over time' : 'Demand and available capacity') : mapTitle;
+  const figureByCode = new Map(figures.map(figure=>[figure.code,figure]));
+  const locationByPatch = heatmap ? new Map([...(baselineGeography || []),...(geography || [])]) : null;
+  const heatAreas = !heatmap ? [] : Object.entries(decisionPatchGeometry).flatMap(([patch,geometry])=>{
+    const location = locationByPatch.get(patch);
+    const figure = figureByCode.get(byPatch ? patch : location?.region);
+    if (!location && !figure) return [];
+    if (location && !A.inScope({...location,patch},{region:scope?.region,area:scope?.area,patch:scope?.patch})) return [];
+    return [{patch,geometry,figure}];
+  });
+  const plotted = heatmap ? [...new Set(heatAreas.map(area=>area.figure).filter(Boolean))]
+    : figures.filter(figure => figure.region || figure.geometry);
+  const max = Math.max(0,...plotted.map(figure => Math.abs(figure.value ?? 0)));
+  const hasHeatValues = heatmap && plotted.some(figure=>figure.value!=null);
+  const heatColors = signed ? decisionHeatColors : [...decisionHeatColors].reverse();
+  const heatGradient = 'linear-gradient(90deg, '+heatColors.map(decisionRgb).join(', ')+')';
+  const heatTone = value => heatmap ? {'--map-tone':decisionHeatColor(value,max,signed)} : undefined;
+  const heatLegend = signed
+    ? [beforeRows ? (gap?'Worse gap':'Less capacity') : 'Shortfall',beforeRows?'No change':'Balanced',
+      beforeRows ? (gap?'Better gap':'More capacity') : 'Surplus']
+    : ['Lower capacity','Higher capacity'];
+  const appearance = ({value}) => {
+    if (value==null) return {tone:'missing',strength:0,label:'Unavailable'};
+    if (signed && Math.abs(value)<1e-8) return {tone:'neutral',strength:0,label:'0 h'};
+    return {tone:signed ? (value<0 ? 'shortfall' : 'surplus') : 'capacity',
+      strength:max ? Math.min(3,Math.max(1,Math.ceil(3*Math.abs(value)/max))) : 1,
+      label:(signed ? (value<0 ? '−' : '+') : '')+format(Math.abs(value))+' h'};
+  };
+  const lookup = code => figureByCode.get(code);
+  const chosenPatch = byPatch ? lookup(selectedCode) || plotted.find(figure=>figure.value!=null) || figures[0] : null;
+  const active = lookup(hoveredCode) || chosenPatch;
+  const partial = figure => figure.value!=null && figure.report.partialByMeasure[measure];
+  const describe = (figure,label) => [figure.name,figure.comparison ? 'Change '+label : label,
+    figure.comparison && 'Selected plan '+decisionValue(measure,figure.comparison.selected,format),
+    figure.comparison && 'Baseline '+decisionValue(measure,figure.comparison.baseline,format),
+    partial(figure) && 'Partial assessment'].filter(Boolean).join(', ');
+  const detail = figure => onSelect(measure,figure.report,figure.name,figure.before,null,
+    figure.comparison && {value:figure.comparison.change});
+  const badge = figure => {
+    const {tone,strength} = appearance(figure);
+    return {'data-tone':tone,'data-strength':strength,'data-active':active?.code===figure.code};
+  };
+  const selectFigure = figure => byPatch ? setSelectedCode(figure.code) : detail(figure);
+  const previewEvents = figure => ({
+    onMouseEnter:()=>setHoveredCode(figure.code),onMouseLeave:()=>setHoveredCode(null),
+    onClick:()=>selectFigure(figure)
+  });
+  const mapMarkEvents = figure => ({
+    ...previewEvents(figure),
+    onPointerUp:event=>{
+      if (event.pointerType!=='touch' || drag.current?.moved) return;
+      suppressClick.current = true;
+      setHoveredCode(null);
+      selectFigure(figure);
+    }
+  });
+  const clipId = 'ds-patch-coast-'+measure;
+  const camera = decisionMapCamera(savedCamera.x,savedCamera.y,savedCamera.zoom,mapAspect);
+  const {width:mapWidth,height:mapHeight} = camera;
+  const mapLeft = camera.x-mapWidth/2, mapTop = camera.y-mapHeight/2;
+  const zoomMap = factor => {
+    setHoveredCode(null);
+    setCamera(decisionMapCamera(camera.x,camera.y,camera.zoom*factor,mapAspect));
+  };
+  const startPan = event => {
+    if (event.button!==0 || drag.current) return;
+    suppressClick.current = false;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    drag.current = {id:event.pointerId,x:event.clientX,y:event.clientY,camera,
+      unitsX:mapWidth/bounds.width,unitsY:mapHeight/bounds.height,moved:false};
+  };
+  const movePan = event => {
+    const start = drag.current;
+    if (!start || event.pointerId!==start.id) return;
+    const dx = event.clientX-start.x, dy = event.clientY-start.y;
+    if (!start.moved) {
+      if (Math.hypot(dx,dy)<5) return;
+      start.moved = true;
+      suppressClick.current = true;
+      if (start.camera.zoom===1) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setHoveredCode(null);
+      setDragging(true);
+    }
+    if (start.camera.zoom>1) setCamera(decisionMapCamera(start.camera.x-dx*start.unitsX,start.camera.y-dy*start.unitsY,start.camera.zoom,mapAspect));
+  };
+  const endPan = event => {
+    if (drag.current?.id!==event.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+  };
+  const mapKey = event => {
+    const direction = decisionMapPanKeys[event.key];
+    if (direction) {
+      setCamera(decisionMapCamera(camera.x+direction[0]*18/camera.zoom,camera.y+direction[1]*18/camera.zoom,camera.zoom,mapAspect));
+      setHoveredCode(null);
+    } else if (event.key==='+' || event.key==='=') zoomMap(1.25);
+    else if (event.key==='-') zoomMap(1/1.25);
+    else return;
+    event.preventDefault();
+  };
+
+  return <section className={'ds-panel ds-region-map ds-outlook-card'+(gap ? ' ds-imbalance-outlook' : '')}
+    aria-label={title} data-view={view} data-mode={mode}>
+    <div className="ds-heading ds-region-map-heading">
+      <div><h2><span className="ds-chart-icon"><AnalyticsIcon name={trend?'trend':gap?'scale':'bolt'} size={15}/></span>{title}</h2>
+        <p className="ds-context">{trend ? (beforeRows ? (gap ? 'Selected plan, baseline and change by period' : 'Selected plan and baseline by period')
+          : gap ? 'Capacity minus demand by period' : 'Hours by planning period') :
+          heatmap ? (beforeRows?'Change from baseline in hours':gap?'Capacity gap in hours':'Available capacity in hours') :
+          beforeRows ? 'Map colour shows change from baseline' :
+          gap ? 'Selected plan · capacity minus demand' : 'Selected plan · after downtime and cover'}</p></div>
+      <div className="ds-map-tools">
+        {onViewChange && <label className="ds-map-variant" aria-hidden={mode!=='map' ? true : undefined}>Map view<select aria-label="Map view" value={view}
+          tabIndex={mode!=='map' ? -1 : undefined} disabled={mode!=='map'}
+          onChange={event=>{setHoveredCode(null);onViewChange(event.target.value);}}>
+          {decisionMapViews.map(([id,label])=><option key={id} value={id}>{label}</option>)}
+        </select></label>}
+        {tools}
+      </div>
+    </div>
+    {trend ? <div className="ds-outlook-trend">{trend}</div> : figures.length ? <div className="ds-region-map-content">
+      <div className="ds-region-map-body">
+        <div className="ds-region-map-frame">
+          <div className="ds-map-navigation" role="group" aria-label="Map controls">
+            <button type="button" aria-label="Zoom in" title="Zoom in" disabled={camera.zoom>=decisionMapMaxZoom} onClick={()=>zoomMap(1.25)}>+</button>
+            <button type="button" aria-label="Zoom out" title="Zoom out" disabled={camera.zoom<=1} onClick={()=>zoomMap(1/1.25)}>−</button>
+            <button type="button" className="ds-map-fit" onClick={()=>{setHoveredCode(null);setCamera(decisionMapFull);}}>Fit UK</button>
+          </div>
+          <div className="ds-region-map-art" ref={canvas}
+            role="group" aria-label="Map. Use arrow keys to pan and plus or minus to zoom." tabIndex={0}
+            data-dragging={dragging} data-can-pan={camera.zoom>1}
+            onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}
+            onLostPointerCapture={endPan} onPointerLeave={event=>{if (!drag.current?.moved) endPan(event);}}
+            onKeyDown={mapKey} onClickCapture={event=>{
+              if (!suppressClick.current) return;
+              suppressClick.current = false;
+              event.stopPropagation();
+            }}>
+            <svg viewBox={[mapLeft,mapTop,mapWidth,mapHeight].join(' ')} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+              <path className="ds-map-context" d={decisionIrelandOutline}/>
+              <path className={byPatch?'ds-map-context':'ds-map-country'} d={decisionNorthernIrelandOutline}/>
+              <path className="ds-map-country" d={decisionGreatBritainOutline}/>
+              {heatmap && <>
+                <defs><clipPath id={clipId}><path d={decisionGreatBritainOutline}/></clipPath></defs>
+                <g clipPath={'url(#'+clipId+')'}>{heatAreas.map(({patch,geometry,figure})=>{
+                  const value = figure?.value;
+                  return <path key={patch} className="ds-map-cell" d={geometry.path}
+                    data-location={figure?.code || patch} style={{...heatTone(value),'--map-fill':value==null?'16%':'82%'}}
+                    {...(figure ? {...badge(figure),...mapMarkEvents(figure)} : {'data-tone':'missing'})}/>;
+                })}</g>
+              </>}
+              {view==='pins' && plotted.map(figure=>{
+                const {pin,point} = figure.geometry;
+                return <g className="ds-map-patch-pin" key={figure.code} {...badge(figure)} {...mapMarkEvents(figure)}>
+                  {(pin.x!==point.x || pin.y!==point.y) && <line x1={point.x} x2={pin.x} y1={point.y} y2={pin.y}/>}
+                  <circle cx={pin.x} cy={pin.y} r="5" className="ds-map-patch-hit"/>
+                  <circle cx={pin.x} cy={pin.y} r="3.4" className="ds-map-patch-dot"/>
+                </g>;
+              })}
+            </svg>
+            {!heatmap && !byPatch && plotted.map(figure=><button type="button" key={figure.code} className="ds-region-pin" tabIndex={-1}
+              aria-label={describe(figure,appearance(figure).label)+'. View details'} {...badge(figure)}
+              style={{left:100*(figure.region.x-mapLeft)/mapWidth+'%',top:100*(figure.region.y-mapTop)/mapHeight+'%'}} {...mapMarkEvents(figure)}>
+              {figure.code}</button>)}
+          </div>
+        </div>
+        {byPatch && active ? <div className="ds-map-patch-panel">
+          <label>Patch<select aria-label="Map patch" value={chosenPatch.code}
+            onChange={event=>{setHoveredCode(null);setSelectedCode(event.target.value);}}>
+            {figures.map(figure=><option key={figure.code} value={figure.code}>{figure.name}</option>)}
+          </select></label>
+          <div className="ds-map-patch-summary" {...badge(active)} style={heatTone(active.value)} aria-live="polite">
+            <header><strong>{active.name}</strong>{active.area && <small>Area {active.area}</small>}</header>
+            <strong className="ds-map-patch-metric">{active.comparison && 'Δ '}{appearance(active).label}</strong>
+            {active.comparison && <DecisionStudioPlanValues measure={measure} values={active.comparison} format={format} showChange={false}/>}
+            <span>{gap ? 'Net capacity imbalance' : 'Available capacity'}{partial(active) && ' · Partial'}</span>
+            <dl>{(gap ? [['capacity','Available'],['demand','Required']] : [['demand','Required'],['gap','Imbalance']])
+              .map(([key,label])=><div key={key}><dt>{label}</dt><dd>{active.before
+                ? <DecisionStudioPlanValues measure={key} format={format}
+                  values={decisionComparison(A,active.report,active.before,key,geographyChanges,assumptions)}/>
+                : key==='gap' && active.report.gap!=null
+                ? decisionSigned(active.report.gap,format)+' h' : decisionValue(key,active.report[key],format)}</dd></div>)}</dl>
+            <div className="ds-map-patch-actions">
+              <button type="button" className="ds-drill-link" onClick={()=>detail(active)}>View details <AnalyticsIcon name="chevron" size={12}/></button>
+              {onFilterPatch && chosenPatch.code && <button type="button" className="ds-drill-link"
+                onClick={()=>onFilterPatch(chosenPatch)}>Use patch as filter</button>}
+            </div>
+          </div>
+          <p className="ds-context">Hover or tap the map to preview a patch.</p>
+        </div> : <div className="ds-map-region-panel"><ul className="ds-region-map-values" aria-label="Regional figures">
+          {figures.map(figure => {
+            const {label} = appearance(figure);
+            return <li key={figure.code}><button type="button" aria-label={describe(figure,label)+'. View details'}
+              {...badge(figure)} {...previewEvents(figure)} style={heatTone(figure.value)}
+              onFocus={()=>setHoveredCode(figure.code)} onBlur={()=>setHoveredCode(null)}>
+              <span className="ds-region-swatch" aria-hidden="true">{figure.region ? figure.code : '—'}</span>
+              <span className="ds-region-name">{figure.name}{partial(figure) && <small>Partial</small>}</span>
+              <strong>{figure.comparison && 'Δ '}{label}</strong><AnalyticsIcon name="chevron" size={12}/>
+              {figure.comparison && <DecisionStudioPlanValues measure={measure} values={figure.comparison} format={format} showChange={false}/>}
+            </button></li>;
+          })}
+        </ul>
+          <div className="ds-region-map-peek" aria-live="polite">
+            {active ? <><strong>{active.name}</strong>{active.comparison
+              ? <DecisionStudioPlanValues measure={measure} values={active.comparison} format={format}/>
+              : <span>{appearance(active).label}</span>}</> :
+              <span>Hover to preview. Select for details.</span>}
+          </div>
+        </div>}
+      </div>
+      {plotted.length<figures.length && <p className="ds-context ds-map-unplaced">Locations without a map position are available in the list.</p>}
+      <div className="ds-region-map-legend" aria-label="Map legend">
+        <p className="ds-map-legend-caption">{beforeRows
+          ? 'Colour shows Δ '+(gap?'net gap':'available capacity')+' (selected plan − baseline)'
+          : 'Colour shows '+(gap?'selected-plan net gap':'selected-plan available capacity')+' in hours'}</p>
+        {heatmap ? hasHeatValues && <div className="ds-heat-scale">
+          <div className="ds-heat-scale-gradient"
+            style={{background:max>1e-8 ? heatGradient : decisionHeatColor(0,0,signed)}} aria-hidden="true"/>
+          {max>1e-8 ? <div className="ds-heat-scale-labels">
+            {heatLegend.map((label,index)=>{
+              const bound = signed ? [-max,0,max][index] : [0,max][index];
+              return <span key={label}><b>{signed && bound>0 ? '+' : ''}{format(bound)} h</b>{label}</span>;
+            })}
+          </div> : <span>0 h {signed && heatLegend[1]}</span>}
+        </div> : beforeRows ? <><span><i data-tone="shortfall" data-strength="3"/>− {gap ? 'Worse gap' : 'Less capacity'}</span>
+          <span><i data-tone="neutral"/>0 No change</span><span><i data-tone="surplus" data-strength="3"/>+ {gap ? 'Better gap' : 'More capacity'}</span></>
+        : gap ? <><span><i data-tone="shortfall" data-strength="3"/>− Shortfall</span>
+          <span><i data-tone="neutral"/>0 Balanced</span><span><i data-tone="surplus" data-strength="3"/>+ Surplus</span></>
+          : <span><i className="ds-map-gradient"/>Lower to higher capacity</span>}
+      {(figures.some(figure => figure.value==null) || heatAreas.some(area=>!area.figure)) && <span><i data-tone="missing"/>Unavailable</span>}
+      </div>
+      {heatmap && <p className="ds-context ds-map-boundary-note">Approximate areas around mapped patch locations.</p>}
+    </div> : <p className="ds-context ds-region-map-empty">No regional figures for the current filters.</p>}
+  </section>;
 }
 
 const decisionMeasures = [
@@ -282,9 +771,56 @@ const decisionMeasure = key => decisionMeasures.find(([id])=>id===key);
 const finalDecisionBundle = bundle => bundle?.mode==='final_data';
 const decisionMeasuresFor = bundle => finalDecisionBundle(bundle) ? decisionMeasures.filter(([id])=>id!=='jobs') : decisionMeasures;
 const decisionRecordTitle = bundle => finalDecisionBundle(bundle) ? 'Final plan records' : 'Source records';
+const decisionNumberFormat = new Intl.NumberFormat('en-GB',{maximumFractionDigits:1});
+const formatDecisionNumber = value => value == null ? 'Unavailable' : decisionNumberFormat.format(value);
 const decisionRecordVersion = (bundle,source) => finalDecisionBundle(bundle)
   ? bundle.finalData?.version || bundle.scenarioId : bundle?.sources?.[source]?.version;
 const decisionValue = (key,value,format) => value==null ? 'Unavailable' : format(value)+' '+decisionMeasure(key)[2];
+const decisionDifference = (baseline,selected) => baseline==null || selected==null ? null : selected-baseline;
+const decisionBaselineSeries = (key='baseline',label='Baseline',color='var(--ds-chart-baseline)') =>
+  ({key,label,color,dash:'7 5',point:'square',fill:false});
+const decisionDeltaSeries = (key='change',label='Change (Δ)',color='var(--ds-chart-change)') =>
+  ({key,label,color,dash:'2 4',point:'diamond',fill:false,signedValue:true});
+
+function DecisionStudioPlanKey({selected,baseline}) {
+  if (!baseline) return null;
+  return <dl className="ds-plan-key" aria-label="Plan comparison">
+    <div><dt>Selected plan</dt><dd>{selected}</dd></div>
+    <div><dt>Baseline</dt><dd>{baseline}</dd></div>
+    <div><dt>Change (Δ)</dt><dd>Selected plan − baseline</dd></div>
+  </dl>;
+}
+
+function decisionWaterfall(steps,comparing) {
+  const selected = {label:'Selected plan total',color:'var(--ds-chart-plan)'};
+  const baseline = {label:'Baseline total',color:'var(--ds-chart-baseline)'};
+  const increase = {label:'+ Increase',color:'var(--ds-change-positive)'};
+  const decrease = {label:'− Decrease',color:'var(--ds-change-negative)'};
+  return {
+    legend:[...(comparing?[baseline]:[]),selected,increase,decrease],
+    steps:steps.map((step,i)=>({...step,color:(step.total ? (comparing && i===0 ? baseline : selected)
+      : step.value<0 ? decrease : increase).color}))
+  };
+}
+
+function decisionComparison(A, report, before, measure, geography, assumptions, impact) {
+  if (!before) return null;
+  const selected = A.planningMeasures(report)[measure];
+  const baseline = A.planningMeasures(before)[measure];
+  if (measure==='gap') {
+    const bridge = impact || A.planningImpact(before,report,geography,assumptions,false);
+    return {selected:bridge.gapAfter ?? selected,baseline:bridge.gapBefore ?? baseline,change:bridge.delta};
+  }
+  return {selected,baseline,change:A.planningMeasureChange(before,report,measure,geography,assumptions)};
+}
+
+function DecisionStudioPlanValues({measure, values, format, showChange=true}) {
+  return <span className="ds-plan-values">
+    <span>Selected plan <b>{decisionValue(measure,values.selected,format)}</b></span>
+    <span>Baseline <b>{decisionValue(measure,values.baseline,format)}</b></span>
+    {showChange && <span>Change <b>{decisionChange(measure,values.change,format)}</b></span>}
+  </span>;
+}
 const decisionSigned = (value,format) => {
   const absolute = Math.round(Math.abs(value)*10)/10;
   return (absolute===0 ? '' : value<0 ? '−' : '+')+format(absolute);
@@ -305,6 +841,33 @@ function moveDecisionMatrixFocus(event) {
   targetRow?.cells[index]?.querySelector('button.ds-matrix-cell')?.focus();
 }
 
+function DecisionStudioMetricCard({measure, label, value, unit, available, tone, note, badge, comparison, format, onClick}) {
+  const changeTone = measure==='gap' ? comparison?.change : measure==='shortage' ? -comparison?.change : 0;
+  const displayTone = !comparison || !['gap','shortage'].includes(measure) ? tone
+    : changeTone<0 ? 'short' : changeTone>0 ? 'spare' : 'neutral';
+  const [card, glow, wave, icon] = {
+    gap: displayTone==='short' ? ['shortfall','rose','#f43f5e','scale'] : ['net','emerald','#10b981','scale'],
+    shortage: displayTone==='short' ? ['shortfall','rose','#f43f5e','alert'] : ['demand','blue','#38bdf8','alert'],
+    demand:['demand','blue','#38bdf8','demand'],
+    capacity:['capacity','purple','#c084fc','bolt'],
+    fte:['scope','amber','#fbbf24','users']
+  }[measure];
+  return <button type="button" className={'ds-outlook-metric glow-card diff-kpi-card-'+card}
+    aria-label={comparison ? label+' change · '+decisionChange(measure,comparison.change,format) : undefined}
+    data-measure={measure} data-available={comparison ? comparison.change!=null : available}
+    data-tone={displayTone} onClick={onClick}>
+    <DsWaveBackground strokeColor={wave} fillColor={wave} id={'ds-wave-'+measure}/>
+    <span className={'ds-kpi-icon glow-icon glow-icon-'+glow}><AnalyticsIcon name={icon} size={16}/></span>
+    <span className="ds-kpi-content">
+      <span className="ds-metric-title">{label}</span>
+      <strong>{comparison ? <><small>Δ </small>{decisionChange(measure,comparison.change,format)}</>
+        : <>{value}{unit && <small> {unit}</small>}</>}</strong>
+      {!comparison && (badge || note) && <span className="ds-kpi-footer">{badge}<span className="ds-kpi-note" title={note}>{note}</span></span>}
+    </span>
+    <AnalyticsIcon name="chevron" size={13} className="ds-kpi-chevron"/>
+  </button>;
+}
+
 function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setScenarioId, filter,
   setFilter, clearScope, undoFilter, canUndo, assumptions, busy, onChecks, onImbalance,
   baseline, baselineId, setBaselineId, comparisonEnabled, setComparisonEnabled, baseData, geographyChanges, presentation}) {
@@ -313,7 +876,6 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const [requestedMeasure,setMeasure] = React.useState('gap');
   const availableMeasures = decisionMeasuresFor(bundle);
   const measure = availableMeasures.some(([id])=>id===requestedMeasure) ? requestedMeasure : 'demand';
-  const [showPlanValues,setShowPlanValues] = React.useState(false);
   const [interval, setInterval] = React.useState('month');
   const [locationLevel,setLocationLevel] = React.useState('auto');
   const [periodsOnRows,setPeriodsOnRows] = React.useState(false);
@@ -332,26 +894,31 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const [expanded, setExpanded] = React.useState({});
   const [focusedPeriod, setFocusedPeriod] = React.useState('');
   const [metric, setMetric] = React.useState(null);
+  const [outlookView,setOutlookView] = React.useState('map');
+  const [mapView,setMapView] = React.useState('region-heatmap');
+  const planPanel = React.useRef(null);
   const [filtersOpen, setFiltersOpen] = React.useState(true);
   const [shortfallsOnly, setShortfallsOnly] = React.useState(false);
+  const [showPlanValues,setShowPlanValues] = React.useState(false);
   const model = React.useMemo(() => A.model(data, filter, assumptions, {}, true), [data, filter, assumptions]);
-  const baselineRows = React.useMemo(() => comparisonEnabled && baseline && baselineId!==scenarioId
+  const baselineRows = React.useMemo(() => comparisonEnabled && baseline?.scenarioId===baselineId && baselineId!==scenarioId
     ? A.model(baseData, filter, assumptions, {}, true).rows : null,
     [comparisonEnabled, baseline, baselineId, scenarioId, baseData, filter, assumptions]);
   const inFocus = React.useCallback(row => !focusedPeriod || A.calendarPeriod(row.week,interval)===focusedPeriod,
     [A,focusedPeriod,interval]);
   const beforeRows = React.useMemo(()=>baselineRows?.filter(inFocus),[baselineRows,inFocus]);
-  React.useEffect(() => {setFocusedPeriod('');setExpanded({});setMetric(null);}, [filter, scenarioId]);
+  React.useEffect(()=>setShowPlanValues(false),[scenarioId,baselineId,comparisonEnabled]);
+  React.useEffect(() => {setFocusedPeriod('');setExpanded({});setMetric(null);}, [filter, scenarioId, baseline]);
   React.useEffect(() => {
     setView(imbalance?'matrix':'table');
     setMeasure('gap');
-    setShowPlanValues(false);
+    setOutlookView('map');
+    setMapView('region-heatmap');
     setFocusedPeriod('');
     setShortfallsOnly(false);
     setMetric(null);
   }, [presentation]);
-  React.useEffect(()=>setShowPlanValues(false),[scenarioId,baselineId]);
-  const format = value => value == null ? 'Unavailable' : new Intl.NumberFormat('en-GB',{maximumFractionDigits:1}).format(value);
+  const format = formatDecisionNumber;
   const signedHours = value => value==null ? '—' : decisionSigned(value,format);
   const gapLabel = gap => {
     if (gap == null) return 'Unavailable';
@@ -371,6 +938,11 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const summary = cells => A.planningSummary(cells,level,assumptions);
   const totals = React.useMemo(()=>patchAssessment ? A.planningSummary(rows,'patch',assumptions) : scopedTotals,
     [A,rows,assumptions,patchAssessment,scopedTotals]);
+  const beforeTotals = React.useMemo(()=>beforeRows ? A.planningSummary(beforeRows,level,assumptions) : null,
+    [A,beforeRows,level,assumptions]);
+  const impact = React.useMemo(()=>beforeTotals ? A.planningImpact(beforeTotals,totals,geographyChanges,assumptions,false) : null,
+    [A,beforeTotals,totals,geographyChanges,assumptions]);
+  const compare = (key,report=totals,before=beforeTotals,bridge)=>decisionComparison(A,report,before,key,geographyChanges,assumptions,bridge);
   const geography = [...data.geography.values()];
   const options = values => [...new Set(values.filter(Boolean))].sort();
   const regions = options(geography.map(row=>row.region).concat(model.rows.map(row=>row.region)));
@@ -495,20 +1067,26 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   },[A,filter.start,filter.end,interval,planningWeeks]);
   const visiblePeriods = React.useMemo(()=>periodList.filter(period=>!focusedPeriod || period.key===focusedPeriod),
     [periodList,focusedPeriod]);
-  const chart = React.useMemo(()=>{
-    if (imbalance) return [];
-    const byPeriod = new Map(split(model.rows,interval));
-    return periodList.map(period=>{
-      const result = A.planningSummary(byPeriod.get(period.key) || [],level,assumptions);
-      return {...period,capacity:result.capacity,demand:result.demand};
-    });
-  },[A,imbalance,periodList,model,interval,level,assumptions]);
-  const trend = view==='trend' ? visiblePeriods.map(period=>{
-    const matches = row=>A.calendarPeriod(row.week,interval)===period.key;
-    const report = summary(model.rows.filter(matches));
-    const before = baselineRows ? summary(baselineRows.filter(matches)) : null;
-    return {...period,report,before,plan:A.planningMeasures(report)[measure],
-      baseline:before ? A.planningMeasures(before)[measure] : null};
+  const periodReports = React.useMemo(()=>{
+    if (outlookView!=='trend' && view!=='trend') return [];
+    const selected = new Map(split(model.rows,interval));
+    const base = baselineRows && new Map(split(baselineRows,interval));
+    return periodList.map(period=>({...period,
+      report:A.planningSummary(selected.get(period.key) || [],level,assumptions),
+      before:base && A.planningSummary(base.get(period.key) || [],level,assumptions)}));
+  },[A,outlookView,view,periodList,model,baselineRows,interval,level,assumptions]);
+  const chart = outlookView==='trend' ? periodReports.map(period=>{
+    if (imbalance) {
+      const gap = compare('gap',period.report,period.before);
+      return {...period,gap:gap ? gap.selected : period.report.gap,gapBaseline:gap?.baseline,gapChange:gap?.change};
+    }
+    return {...period,demand:period.report.demand,capacity:period.report.capacity,
+      demandBaseline:period.before?.demand,capacityBaseline:period.before?.capacity};
+  }) : [];
+  const trend = view==='trend' ? periodReports.filter(period=>!focusedPeriod || period.key===focusedPeriod).map(period=>{
+    const values = compare(measure,period.report,period.before);
+    return {...period,plan:values ? values.selected : A.planningMeasures(period.report)[measure],
+      baseline:values?.baseline,change:values?.change};
   }) : [];
   const defaultPlace = selected('patch') || selected('area') || (selected('region') && !areas.length) ? 'patch'
     : selected('region') ? 'area' : 'region';
@@ -517,10 +1095,18 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
     : locationLevel;
   const placeLabel = {region:'Region',area:'Area',patch:'Patch'}[placeKey];
   const periodLabel = {week:'Week commencing',month:'Month',quarter:'Quarter',year:'Year'}[interval];
-  const patchGaps = A.planningSummary(rows.filter(row=>row.patch),'patch',assumptions).assessed.filter(group=>group.gap<0);
-  const priorityLevel = patchGaps.length ? 'patch' : level;
-  const shortages = patchGaps.length ? patchGaps : totals.assessed.filter(group=>group.gap<0);
-  const priorities = shortages.sort((a,b)=>a.gap-b.gap || a.week.localeCompare(b.week)).slice(0,3);
+  const selectedPatches = React.useMemo(()=>A.planningSummary(rows.filter(row=>row.patch),'patch',assumptions),
+    [A,rows,assumptions]);
+  const baselinePatches = React.useMemo(()=>beforeRows && A.planningSummary(beforeRows.filter(row=>row.patch),'patch',assumptions),
+    [A,beforeRows,assumptions]);
+  const prioritizePatches = [...selectedPatches.assessed,...(baselinePatches?.assessed || [])].some(group=>group.gap<0);
+  const priorityLevel = prioritizePatches ? 'patch' : level;
+  const selectedGroups = new Map((prioritizePatches ? selectedPatches : totals).assessed.map(group=>[group.id,group]));
+  const baselineGroups = new Map(((prioritizePatches ? baselinePatches : beforeTotals)?.assessed || []).map(group=>[group.id,group]));
+  const priorities = [...new Set([...selectedGroups.keys(),...baselineGroups.keys()])].map(id=>{
+    const selected = selectedGroups.get(id), baseline = baselineGroups.get(id);
+    return {group:selected || baseline, selected, baseline, worstGap:Math.min(selected?.gap ?? 0,baseline?.gap ?? 0)};
+  }).filter(row=>row.worstGap<0).sort((a,b)=>a.worstGap-b.worstGap || a.group.week.localeCompare(b.group.week)).slice(0,3);
   const openMetric = (key, report, title, before,detail,matrixChange,sourceBundle) =>
     setMetric({key,title,report,before,detail,matrixChange,sourceBundle,scope:[
       selected('region') && 'Region '+filter.region, selected('area') && filter.area,
@@ -540,28 +1126,67 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
     (filter.start || filter.end) && [filter.start || 'First date',filter.end || 'Last date'].join(' → ')
   ].filter(Boolean).join(' · ');
   const periodTitle = focusedPeriod ? decisionPeriodLabel(focusedPeriod) : 'Planning horizon';
+  const outlookSwitch = <div className="ds-period-switch" role="group" aria-label={imbalance ? 'Imbalance outlook view' : 'Capacity outlook view'}>
+    {[['map','Map'],['trend','Trend']].map(([id,label]) => <button type="button" key={id}
+      aria-pressed={outlookView===id} onClick={()=>setOutlookView(id)}>{label}</button>)}
+  </div>;
+  const regionalMap = measure => <DecisionStudioRegionMap A={A} rows={rows} beforeRows={beforeRows} level={level}
+    geographyChanges={geographyChanges} geography={data.geography} baselineGeography={beforeRows && baseData.geography}
+    scope={filter}
+    assumptions={assumptions} measure={measure} format={format} onSelect={openMetric} view={mapView} onViewChange={setMapView}
+    onFilterPatch={patch=>handleSelectGeoHierarchy({type:'territory',id:patch.code,
+      region:patch.regionCode,acdm:patch.area})}
+    trend={outlookView==='trend' && <DecisionStudioOutlookTrend Trend={V.Trend} chart={chart}
+      imbalance={measure==='gap'} comparing={!!beforeRows}
+      periodSwitch={periodSwitch('Outlook period')} periodLabel={interval} focusedPeriod={focusedPeriod} setFocusedPeriod={setFocusedPeriod}/>}
+    tools={outlookSwitch}/>;
+  const showSummaryPlanValues = imbalance || showPlanValues;
+  const imbalanceSummary = <div className="ds-imbalance-summary">
+    <button type="button" onClick={()=>openMetric('gap',totals,periodTitle,beforeRows && summary(beforeRows))}>
+      <span>{beforeTotals && !showSummaryPlanValues ? 'Net position change' : 'Net position'}</span>{beforeTotals
+        ? (showSummaryPlanValues ? <DecisionStudioPlanValues measure="gap" values={compare('gap',totals,beforeTotals,impact)} format={format}/>
+          : <strong>{decisionChange('gap',impact.delta,format)}</strong>)
+        : <strong data-tone={totals.gap<0?'shortfall':totals.gap>0?'positive':undefined}>{gapLabel(totals.gap)}</strong>}
+      <AnalyticsIcon name="chevron" size={12}/>
+    </button>
+    <button type="button" onClick={()=>openMetric('shortage',totals,periodTitle,beforeRows && summary(beforeRows))}>
+      <span>{beforeTotals && !showSummaryPlanValues ? 'Gross shortfall change' : 'Gross shortfall'}</span>{beforeTotals
+        ? (showSummaryPlanValues ? <DecisionStudioPlanValues measure="shortage" values={compare('shortage')} format={format}/>
+          : <strong>{decisionChange('shortage',compare('shortage').change,format)}</strong>)
+        : <strong>{decisionValue('shortage',totals.grossShortfall,format)}</strong>}
+      <AnalyticsIcon name="chevron" size={12}/>
+    </button>
+  </div>;
+  const openPlanView = next => {
+    setView(next);
+    planPanel.current?.focus({preventScroll:true});
+    planPanel.current?.scrollIntoView({block:'start'});
+  };
   const priorityList = <section className="ds-panel ds-priorities" aria-label="Where cover is needed">
     <h2><span className="ds-chart-icon"><AnalyticsIcon name="alert" size={15}/></span>Where cover is needed</h2>
+    {imbalance && rows.length>0 && imbalanceSummary}
     {priorities.length ? <>
-      <p className="ds-context">Largest weekly shortages by {priorityLevel} and skill</p>
-      <ul>{priorities.map(group=>{
+      <p className="ds-context">Largest weekly shortages {beforeTotals && 'in either plan '}by {priorityLevel} and skill</p>
+      <ul>{priorities.map(({group,selected,baseline})=>{
         const place = priorityLevel==='patch' ? group.patch : priorityLevel==='area' ? group.area : 'Region '+group.region;
         const date = new Date(group.week+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
-        return <li key={group.id}><button type="button" onClick={()=>{
-          const before = beforeRows?.filter(row=>row.week===group.week && row.region===group.region && row.skill===group.skill &&
-            (priorityLevel==='region' || row.area===group.area) && (priorityLevel!=='patch' || row.patch===group.patch));
-          openMetric('gap',A.planningSummary(group.cells,priorityLevel,assumptions),
-            [place,group.skill,'Week of '+date].join(' · '),before && A.planningSummary(before,priorityLevel,assumptions));
-        }}>
+        const buildReport = item=>A.planningSummary(item?.cells || [],priorityLevel,assumptions);
+        const report = buildReport(selected), before = beforeTotals && buildReport(baseline);
+        return <li key={group.id}><button type="button" onClick={()=>openMetric('gap',report,
+          [place,group.skill,'Week of '+date].join(' · '),before)}>
           <span><strong>{place} · {group.skill}</strong><small>Week of {date}</small></span>
-          <b>{format(-group.gap)} h short</b><AnalyticsIcon name="chevron" size={15}/>
+          {before ? <DecisionStudioPlanValues measure="gap" values={compare('gap',report,before)} format={format}/>
+            : <b>{format(-group.gap)} h short</b>}<AnalyticsIcon name="chevron" size={15}/>
         </button></li>;
       })}</ul>
     </> : <p className="ds-context">{totals.comparable ? 'No shortage found in the assessed weeks.' : 'Available and required hours could not be compared for these weeks.'}</p>}
-    {!imbalance && <button type="button" className="ds-all-locations" onClick={onImbalance}>View imbalance by location <AnalyticsIcon name="chevron" size={14}/></button>}
+    {imbalance ? <button type="button" className="ds-all-locations" onClick={()=>openPlanView('matrix')}>
+      Open imbalance matrix <AnalyticsIcon name="chevron" size={14}/></button> :
+      <button type="button" className="ds-all-locations" onClick={onImbalance}>View imbalance by location <AnalyticsIcon name="chevron" size={14}/></button>}
   </section>;
   const matrixPeriods = visiblePeriods;
   const showMatrixChange = !!beforeRows;
+  const showComparedPlanValues = showMatrixChange && showPlanValues;
   const [focusedCell, setFocusedCell] = React.useState(null);
   const matrixRows = React.useMemo(()=>{
     const matrixRows = [];
@@ -631,9 +1256,9 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
         const report = A.planningSummary(plan.get(period.key) || [],assessment,assumptions,parent?.report.fteWeeks);
         const before = beforeRows ? A.planningSummary(baselineByPeriod.get(period.key) || [],assessment,assumptions,parent?.before?.fteWeeks) : null;
         const comparison = before && measure==='gap' ? A.planningImpact(before,report,geographyChanges,assumptions,false) : null;
-        return {report,before,period,comparison,title:title+' · '+decisionPeriodLabel(period.key),
-          value:showMatrixChange ? (comparison ? comparison.delta : A.planningMeasureChange(before,report,measure,geographyChanges,assumptions))
-            : A.planningMeasures(report)[measure]};
+        const planComparison = compare(measure,report,before,comparison);
+        return {report,before,period,comparison,planComparison,title:title+' · '+decisionPeriodLabel(period.key),
+          value:planComparison ? planComparison.change : A.planningMeasures(report)[measure]};
       });
       if (measure==='gap' && shortfallsOnly && !cells.some(({report,before})=>
         report.grossShortfall>0 || before?.grossShortfall>0)) return;
@@ -693,7 +1318,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const matrixCellId = (row,index) => JSON.stringify([row.key,matrixHeaders[index].key]);
   const activeMatrixCell = focusedCell && matrixRecords.some(row=>row.cells.some((_,index)=>matrixCellId(row,index)===focusedCell))
     ? focusedCell : matrixRecords[0]?.cells.length ? matrixCellId(matrixRecords[0],0) : null;
-  function renderMatrixCell({report,before,value,title,detail,comparison},id) {
+  function renderMatrixCell({report,before,value,title,detail,comparison,planComparison},id) {
     const gross = measure==='gap' && !showMatrixChange && report.grossShortfall;
     const risk = gross>0 && (value==null || Math.abs(gross+value)>1e-8);
     const adverse = measure==='gap' ? value<0 : measure==='shortage' && value>0;
@@ -702,18 +1327,18 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
     const display = showMatrixChange || measure==='gap' ? signedHours(value) : value==null ? '—' : format(value);
     const partial = report.partialByMeasure[measure] || (showMatrixChange &&
       (before?.partialByMeasure[measure] || comparison?.baselineCoverage.groups>0 || comparison?.revisedCoverage.groups>0));
-    const planValues = showMatrixChange && showPlanValues && [
-      'Baseline '+decisionValue(measure,detail ? detail.baseValue : measure==='gap' ? comparison.gapBefore : A.planningMeasures(before)[measure],format),
-      'Plan '+decisionValue(measure,detail ? detail.planValue : measure==='gap' ? comparison.gapAfter : A.planningMeasures(report)[measure],format)
-    ];
+    const planValues = showComparedPlanValues
+      ? (detail ? {selected:detail.planValue,baseline:detail.baseValue} : planComparison) : null;
     return <button type="button" className="ds-matrix-cell" data-tone={tone}
       tabIndex={activeMatrixCell===id ? 0 : -1} onFocus={()=>setFocusedCell(id)} onKeyDown={moveDecisionMatrixFocus}
       style={{'--ds-cell-weight':Math.abs(value ?? 0)/matrixMax}}
       aria-label={[title,measureLabel,showMatrixChange?'Change vs baseline':null,value==null?'Unavailable':display+' '+measureUnit,
-        ...(planValues || []),risk?format(gross)+' hours gross shortfall':null,partial?'Partial assessment':null].filter(Boolean).join(' · ')}
+        ...(planValues ? ['Selected plan '+decisionValue(measure,planValues.selected,format),
+          'Baseline '+decisionValue(measure,planValues.baseline,format)] : []),
+        risk?format(gross)+' hours gross shortfall':null,partial?'Partial assessment':null].filter(Boolean).join(' · ')}
       onClick={()=>openMetric(measure,report,title,before,detail,showMatrixChange ? {value} : null)}>
       <strong>{display}<AnalyticsIcon name="chevron" size={11}/></strong>
-      {planValues && <span className="ds-matrix-plan-values">{planValues.map(label=><span key={label}>{label}</span>)}</span>}
+      {planValues && <DecisionStudioPlanValues measure={measure} values={planValues} format={format} showChange={false}/>}
       {(risk || partial) && <span className="ds-gap-detail" aria-hidden="true">
         {risk && <span className="ds-gap-risk"><AnalyticsIcon name="alert" size={11}/>{format(gross)}</span>}
         {partial && <AnalyticsIcon name="info" size={11}/>}
@@ -723,33 +1348,41 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
   const rowMarkup = ({id,title,depth=0,children,report,before,removed}, total=false) => {
     const heading = <th scope="row"><span style={{paddingInlineStart:depth*14}}>{children && <button type="button" className="ds-expand"
         aria-label={(expanded[id]?'Collapse ':'Expand ')+title} aria-expanded={!!expanded[id]}
-        onClick={()=>setExpanded(old=>({...old,[id]:!old[id]}))}>{expanded[id]?'−':'+'}</button>} {title}</span></th>;
-    if (removed) return <tr key={id}>{heading}
-      <td colSpan={metrics.length}><button type="button" className="ds-metric-link"
+        onClick={()=>setExpanded(old=>({...old,[id]:!old[id]}))}>{expanded[id]?'−':'+'}</button>} {title}</span>
+      {removed && <button type="button" className="ds-metric-link"
         onClick={()=>openMetric('gap',before,title+' · Baseline only',null,null,null,baseline)}>
         Removed from selected plan · View baseline records <AnalyticsIcon name="chevron" size={11}/>
-      </button></td>
-    </tr>;
+      </button>}
+    </th>;
     const impact = before ? A.planningImpact(before,report,geographyChanges,assumptions,false) : null;
     const gross = report.grossShortfall;
     const values = A.planningMeasures(report);
     const showGross = gross>0 && (report.gap==null || Math.abs(gross+report.gap)>1e-8);
     const gapText = [
       gapLabel(report.gap), showGross && format(gross)+' hours gross shortfall',
-      impact && (impact.delta==null ? 'Baseline change unavailable' : 'Baseline change '+signedHours(impact.delta)+' hours'),
       report.partial && 'Partial assessment'
     ].filter(Boolean).join('. ');
     return <tr key={id} className={total?'ds-total':undefined}>
     {heading}
-    {metrics.map(([key,label])=><td key={key} className={'ds-'+key}>
-      {key==='gap' ? <button type="button" className="ds-gap-value" aria-label={title+' · '+gapText} title={gapText}
+    {metrics.map(([key,label])=>{
+      const comparison = compare(key,report,before,impact);
+      return <td key={key} className={'ds-'+key}>
+      {comparison ? <button type="button" className="ds-metric-link ds-table-comparison"
+        aria-label={[title,label,'Change '+decisionChange(key,comparison.change,format),...(showComparedPlanValues
+          ? ['Selected plan '+decisionValue(key,comparison.selected,format),'Baseline '+decisionValue(key,comparison.baseline,format)]
+          : [])].join(' · ')}
+        onClick={()=>openMetric(key,report,title,before)}>
+        {showComparedPlanValues ? <DecisionStudioPlanValues measure={key} values={comparison} format={format}/>
+          : <strong>{decisionChange(key,comparison.change,format)}</strong>}
+        {report.partialByMeasure[key] && <span className="ds-table-partial" title="Partial assessment"><AnalyticsIcon name="info" size={11}/></span>}
+      </button> :
+      key==='gap' ? <button type="button" className="ds-gap-value" aria-label={title+' · '+gapText} title={gapText}
         onClick={()=>openMetric(key,report,title,before)}>
         <span className={report.gap<0?'ds-short':report.gap>0?'ds-spare':'ds-neutral'}>
           {signedHours(report.gap)}<AnalyticsIcon name="chevron" size={11}/>
         </span>
-        {(impact || showGross || report.partial) && <span className="ds-gap-detail" aria-hidden="true">
+        {(showGross || report.partial) && <span className="ds-gap-detail" aria-hidden="true">
           {showGross && <span className="ds-gap-risk"><AnalyticsIcon name="alert" size={11}/>{format(gross)}</span>}
-          {impact && <span data-tone={impact.delta>0?'positive':impact.delta<0?'negative':undefined}>Δ {signedHours(impact.delta)}</span>}
           {report.partial && <span className="ds-gap-partial"><AnalyticsIcon name="info" size={12}/></span>}
         </span>}
       </button> : <button type="button" className="ds-metric-link" data-available={values[key]!=null} aria-label={title+' · '+label+' · '+format(values[key])+
@@ -757,11 +1390,11 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
         onClick={()=>openMetric(key,report,title,before)}>{format(values[key])}
         {report.partialByMeasure[key] && <span title="Partial assessment" aria-hidden="true"><AnalyticsIcon name="info" size={11}/></span>}
       </button>}
-    </td>)}
+      </td>;
+    })}
   </tr>;
   };
-  return <>
-    <section className="ds-panel ds-controls diff-filter-card" aria-label="Planning filters">
+  const filters = <section className="ds-panel ds-controls diff-filter-card" aria-label="Planning filters">
       <div className="ds-filter-header">
         <span className="ds-filter-pill"><AnalyticsIcon name="filter" size={14}/>Filters</span>
         <div className="ds-filter-actions">
@@ -775,6 +1408,8 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
           </button>
         </div>
       </div>
+      {comparisonEnabled && baselineId!==scenarioId && <DecisionStudioPlanKey
+        selected={scenarioId==='__draft'?'Draft inputs':scenarioId} baseline={baselineId}/>}
       <div className="ds-filter-body" id="ds-planning-filters" hidden={!filtersOpen}>
         <div className="ds-filter-main">
           <div className="ds-plan-fields">
@@ -782,7 +1417,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
               <option value="__draft">Draft inputs</option>{Object.keys(scenarios).map(id=><option key={id}>{id}</option>)}
             </select></label>
             {GeographySelector && geoHierarchy ? (
-              <div className="min-w-0 flex flex-col gap-1">
+              <div className="ds-geography-field">
                 <span>Geography</span>
                 <GeographySelector
                   hierarchy={geoHierarchy}
@@ -812,8 +1447,9 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
           </div></details>
         </div>
       </div>
-    </section>
-    {bundle && !busy && !imbalance && model.rows.length>0 && <>
+    </section>;
+  const hasPlanFigures = model.rows.length>0 || !!baselineRows?.length;
+  const metricsOverview = bundle && !busy && (!imbalance || beforeTotals) && hasPlanFigures &&
         <section className="ds-outlook-metrics" aria-label="Planning horizon totals">
           {[
             {
@@ -827,10 +1463,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
               ].filter(Boolean).join(' · ') || periodTitle,
               badgeType: totals.gap < 0 ? 'drop' : (totals.gap > 0 ? 'positive' : 'neutral'),
               badgeIcon: totals.gap < 0 ? '▼' : (totals.gap > 0 ? '▲' : '●'),
-              badgeText: totals.gap < 0 ? 'Net Deficit' : (totals.gap > 0 ? 'Net Surplus' : 'Balanced'),
-              cardClass: totals.gap < 0 ? 'diff-kpi-card-shortfall' : 'diff-kpi-card-net',
-              iconGlow: totals.gap < 0 ? 'glow-icon-rose' : 'glow-icon-emerald',
-              waveColor: totals.gap < 0 ? '#f43f5e' : '#10b981'
+              badgeText: totals.gap < 0 ? 'Net Deficit' : (totals.gap > 0 ? 'Net Surplus' : 'Balanced')
             },
             {
               key: 'demand',
@@ -840,10 +1473,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
               note: totals.partialByMeasure.demand ? (finalDecisionBundle(bundle)?'Some required hours are missing':'Some job durations are missing') : 'Forecast work',
               badgeType: 'info',
               badgeIcon: '●',
-              badgeText: 'Demand',
-              cardClass: 'diff-kpi-card-demand',
-              iconGlow: 'glow-icon-blue',
-              waveColor: '#38bdf8'
+              badgeText: 'Demand'
             },
             {
               key: 'capacity',
@@ -854,10 +1484,7 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
                 ? (totals.capacity!=null?'Assessed locations only':'Downtime could not be assessed') : 'After downtime & cover',
               badgeType: 'purple',
               badgeIcon: '●',
-              badgeText: 'Net Avail',
-              cardClass: 'diff-kpi-card-capacity',
-              iconGlow: 'glow-icon-purple',
-              waveColor: '#c084fc'
+              badgeText: 'Net Avail'
             },
             {
               key: 'fte',
@@ -867,12 +1494,9 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
               note: 'Average per roster week',
               badgeType: 'amber',
               badgeIcon: '●',
-              badgeText: 'Roster',
-              cardClass: 'diff-kpi-card-scope',
-              iconGlow: 'glow-icon-amber',
-              waveColor: '#fbbf24'
+              badgeText: 'Roster'
             }
-          ].map(({key,label,value,unit,note,badgeType,badgeIcon,badgeText,cardClass,iconGlow,waveColor}) => {
+          ].map(({key,label,value,unit,note,badgeType,badgeIcon,badgeText}) => {
             const badgeClasses = badgeType === 'positive'
               ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60 dark:bg-[#062c1f] dark:text-[#34d399] dark:border-[#10b981]/40'
               : badgeType === 'drop'
@@ -885,41 +1509,37 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
                       ? 'bg-amber-50 text-amber-700 border-amber-200/60 dark:bg-[#241504] dark:text-[#fbbf24] dark:border-[#d97706]/40'
                       : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-[#0c1b31] dark:text-[#94a3b8] dark:border-[#18365d]';
             return (
-              <button type="button" className={`ds-outlook-metric glow-card ${cardClass} relative overflow-hidden`} key={key} data-measure={key}
-                data-available={totals[key]!=null}
-                data-tone={key==='gap' ? (totals.gap<0?'short':totals.gap>0?'spare':'neutral') : key}
-                onClick={()=>openMetric(key,totals,periodTitle,beforeRows ? summary(beforeRows) : null)}>
-                <DsWaveBackground strokeColor={waveColor} fillColor={waveColor} id={`ds-wave-${key}`} />
-                <span className={`ds-kpi-icon glow-icon ${iconGlow}`}><AnalyticsIcon name={{gap:'scale',demand:'demand',capacity:'bolt',fte:'users'}[key]} size={16}/></span>
-                <span className="ds-kpi-content">
-                  <span className="ds-metric-title">{label}</span>
-                  <strong>{value}{unit && <small> {unit}</small>}</strong>
-                  <span className="ds-kpi-footer">
-                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap flex-shrink-0 ${badgeClasses}`}>
-                      <span className="text-[8px]">{badgeIcon}</span>
-                      <span>{badgeText}</span>
-                    </span>
-                    <span className="ds-kpi-note">{note}</span>
-                  </span>
-                </span>
-                <AnalyticsIcon name="chevron" size={13} className="ds-kpi-chevron"/>
-              </button>
+              <DecisionStudioMetricCard key={key} measure={key} label={label} value={value} unit={unit} note={note}
+                comparison={compare(key,totals,beforeTotals,impact)} format={format}
+                available={totals[key]!=null} tone={key==='gap' ? (totals.gap<0?'short':totals.gap>0?'spare':'neutral') : key}
+                badge={<span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap flex-shrink-0 ${badgeClasses}`}>
+                  <span className="text-[8px]">{badgeIcon}</span><span>{badgeText}</span>
+                </span>}
+                onClick={()=>openMetric(key,totals,periodTitle,beforeRows ? summary(beforeRows) : null)}/>
             );
           })}
-        </section>
-        <div className="ds-outlook-grid">
-          <DecisionStudioDemandTrend Trend={V.Trend} chart={chart} periodSwitch={periodSwitch('Outlook period')}
-            periodLabel={interval} focusedPeriod={focusedPeriod} setFocusedPeriod={setFocusedPeriod}/>
-          {priorityList}
-        </div>
-    </>}
-    {bundle && !busy && <section className="ds-panel ds-plan-views">
-      <div className="ds-heading ds-plan-heading"><h2>{imbalance?'Capacity imbalance':'Capacity plan'}</h2>
-        {data.issues.length>0 && <button type="button" className="ds-issues" onClick={onChecks}>Input completeness</button>}
+        </section>;
+  const outlook = bundle && !busy && hasPlanFigures &&
+    <div className={'ds-outlook-grid'+(imbalance?' ds-imbalance-grid':'')}>
+      {regionalMap(imbalance?'gap':'capacity')}
+      {priorityList}
+    </div>;
+  return <>
+    {filters}
+    {metricsOverview}
+    {outlook}
+    {bundle && !busy && <section className="ds-panel ds-plan-views" ref={planPanel} tabIndex={-1}
+      aria-labelledby="ds-capacity-plan-title" data-show-plan-values={showComparedPlanValues}>
+      <div className="ds-heading ds-plan-heading"><h2 id="ds-capacity-plan-title">{imbalance?'Capacity imbalance':'Capacity plan'}</h2>
+        <button type="button" className="ds-issues" onClick={onChecks}>Input completeness</button>
         <div className="ds-period-switch" role="group" aria-label="Capacity plan view">
           {[['table','Table'],['trend','Trend'],['matrix','Matrix']].map(([id,label])=><button type="button" key={id}
             aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}
         </div>
+        {showMatrixChange && <label className="ds-show-plan-values">
+          <input type="checkbox" checked={showPlanValues} onChange={event=>setShowPlanValues(event.target.checked)}/>
+          Show both plan values
+        </label>}
       </div>
       {patchAssessment && <p className="ds-context">
         Capacity imbalance uses assessed patches. Some regional and area totals have gaps in demand, roster or downtime coverage.
@@ -939,34 +1559,34 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
           </select></label>
           <button type="button" className="ds-drill-link" onClick={()=>setPeriodsOnRows(!periodsOnRows)}>
             Swap rows and columns</button>
-          {showMatrixChange && <label><input type="checkbox" checked={showPlanValues}
-            onChange={event=>setShowPlanValues(event.target.checked)}/> Show plan values</label>}
         </>}
         {view==='matrix' && measure==='gap' && <label className="ds-shortfalls-toggle"><input type="checkbox" checked={shortfallsOnly}
           onChange={event=>setShortfallsOnly(event.target.checked)}/> {showMatrixChange?'Shortfall in either plan':'Shortfalls only'}</label>}
       </div>}
-      {view==='trend' && <DecisionStudioResponsiveTrend Trend={V.Trend} key={measure} measure={measure} title={measureLabel+' by period'}
-          data={trend} unit={measureUnit} signed={measure==='gap'} actionLabel="Select a period"
-          series={[{key:'plan',label:'Selected plan',color:'var(--ds-measure-accent, var(--ds-chart-plan))'},
-            ...(beforeRows ? [{key:'baseline',label:'Baseline',color:'var(--ds-chart-baseline, var(--ds-chart-capacity))',dash:'6 4'}] : [])]}
+      {view==='trend' && <DecisionStudioResponsiveTrend Trend={V.Trend}
+          key={measure+':'+(showMatrixChange ? showComparedPlanValues?'both':'change' : 'plan')}
+          measure={measure} title={measureLabel+(showMatrixChange && !showComparedPlanValues?' change':'')+' by period'}
+          data={trend} unit={measureUnit} signed={measure==='gap' || showMatrixChange} actionLabel="Select a period"
+          comparison={showComparedPlanValues ? [{label:'Plan values',plan:'plan',baseline:'baseline',change:'change'}] : undefined}
+          series={[
+            ...(!showMatrixChange || showComparedPlanValues
+              ? [{key:'plan',label:'Selected plan',color:showMatrixChange?'var(--ds-chart-plan)':'var(--ds-measure-accent, var(--ds-chart-plan))',
+                point:showMatrixChange?'circle':undefined,fill:!showMatrixChange}] : []),
+            ...(showComparedPlanValues ? [decisionBaselineSeries()] : []),
+            ...(showMatrixChange ? [{...decisionDeltaSeries(),bar:true}] : [])
+          ]}
           onSelect={row=>openMetric(measure,row.report,decisionPeriodLabel(row.key),row.before)}/>}
       {view==='matrix' && <>
         <p className="ds-context">{measureLabel} ({measureUnit}) by {placeKey} and period.</p>
         {measure==='fte' && matrixDrill==='breakdown' && <p className="ds-context">Skill and labour type show their contribution to the location’s average weekly FTE.</p>}
-        {measure==='gap' && rows.length>0 && (!showMatrixChange || showPlanValues) && <div className="ds-imbalance-summary">
-          <button type="button" onClick={()=>openMetric('gap',totals,periodTitle,beforeRows && summary(beforeRows))}>
-            Net position <strong data-tone={totals.gap>0?'positive':undefined}>{gapLabel(totals.gap)}</strong><AnalyticsIcon name="chevron" size={12}/>
-          </button>
-          <button type="button" onClick={()=>openMetric('shortage',totals,periodTitle,beforeRows && summary(beforeRows))}>
-            Gross shortfall <strong>{decisionValue('shortage',totals.grossShortfall,format)}</strong><AnalyticsIcon name="chevron" size={12}/>
-          </button>
-        </div>}
+        {!imbalance && measure==='gap' && hasPlanFigures && imbalanceSummary}
         <div className="ds-gap-key">{measure==='gap' && !showMatrixChange && <><span><b>−</b> Shortfall</span><span><b>+</b> Surplus</span>
           <span><AnalyticsIcon name="alert" size={12}/> Gross shortfall</span></>}
-          {showMatrixChange && <span>{measure==='gap'?'Δ Change in matched groups':'Δ Selected plan minus baseline'}</span>}
+          {showMatrixChange && <span>Δ Selected plan − baseline{measure==='gap'?' (matched groups)':''}</span>}
           {showMatrixChange && (measure==='gap' || measure==='shortage'
-            ? <span>Red = worse · Green = better</span>
-            : <span>Blue = increase · Purple = decrease</span>)}
+            ? <><span><i data-tone="short" aria-hidden="true"/>Worse</span><span><i data-tone="spare" aria-hidden="true"/>Better</span></>
+            : <><span><i data-tone="higher" aria-hidden="true"/>Increase</span><span><i data-tone="lower" aria-hidden="true"/>Decrease</span></>)}
+          {showMatrixChange && <span><b>0</b> No change</span>}
           <span><b>—</b> Unavailable</span></div>
         {showMatrixChange && matrixRows.length>0 && !matrixRows.some(row=>row.cells.some(cell=>cell.value!=null)) &&
           <p className="ds-context">The plans have no comparable values for this measure and scope.
@@ -992,9 +1612,11 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
         </div>
         {visibleRows.length ? <>
           <div className="ds-gap-key" aria-label="Gap column key">
-            <span><b>−</b> Shortfall</span><span><b>+</b> Surplus</span>
-            <span><AnalyticsIcon name="alert" size={12}/> Gross shortfall</span>
-            {beforeRows && <span><b>Δ</b> vs baseline</span>}
+            {beforeRows ? <span>Δ Selected plan − baseline</span> : <>
+              <span><b>−</b> Shortfall</span><span><b>+</b> Surplus</span>
+              <span><AnalyticsIcon name="alert" size={12}/> Gross shortfall</span>
+            </>}
+            <span><b>—</b> Unavailable</span>
             <span><AnalyticsIcon name="info" size={12}/> Partial</span>
           </div>
           <div className="ds-scroll ds-planning-table" tabIndex="0" aria-label="Capacity plan table"><table>
@@ -1005,9 +1627,8 @@ function DecisionStudioOverview({A, V, data, bundle, scenarios, scenarioId, setS
       </>}
       {totals.unallocated!==0 && <p className="ds-context">{format(totals.unallocated)} h of capacity adjustments held at region level.</p>}
       {comparisonEnabled && baselineId!==scenarioId && !baseline && <p className="ds-context">Baseline unavailable. Showing the selected plan.</p>}
-      {view==='table' && beforeRows && <p className="ds-context">Gap change compares matching assessed groups. Direction is selected plan minus baseline.</p>}
+      {view==='table' && beforeRows && <p className="ds-context">Change is selected plan minus baseline. Gap comparisons use matching assessed groups.</p>}
     </section>}
-    {bundle && !busy && imbalance && model.rows.length>0 && priorityList}
     {metric && (metric.detail ? <DecisionStudioBreakdownEvidence key={metric.title} A={A} V={V} metric={metric} format={format}
       bundle={bundle} baseline={baseline} assumptions={assumptions} onClose={()=>setMetric(null)}/>
       : <DecisionStudioEvidence key={metric.key+metric.title} A={A} geographyChanges={geographyChanges} metric={metric} format={format} gapLabel={gapLabel}
@@ -1087,9 +1708,10 @@ function DecisionStudioImpact({impact, format, V, baseline, revised}) {
     <p>{impact.delta===0 ? 'The net gap is unchanged.' : 'The gap is '+format(Math.abs(impact.delta))+' h '+(impact.delta<0?'worse.':'better.')}
       {ranked.length>0 && ' Largest contributors were '+ranked.map(row=>row.name.toLowerCase()+' ('+signed(row.value)+' h)').join(', ')+'.'}</p>
     <div className="ds-impact-grid">
-      {changed.length || residual.length ? <V.Waterfall title="Impact on gap" steps={steps} onSelect={row=>row.key&&setDriver(row.key)}/>
+      {changed.length || residual.length ? <V.Waterfall title="Impact on gap" {...decisionWaterfall(steps,true)}
+        onSelect={row=>row.key&&setDriver(row.key)}/>
         : <p>No component changes across comparable groups.</p>}
-      <div className="ds-scroll"><table><thead><tr><th scope="col">Hours</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
+      <div className="ds-scroll"><table><thead><tr><th scope="col">Hours</th><th scope="col">Baseline</th><th scope="col">Selected plan</th><th scope="col">Change</th></tr></thead>
         <tbody>{rows.map(row=><tr key={row.name}><th scope="row">{row.key ?
           <button type="button" className="ds-issues" aria-pressed={driver===row.key}
             onClick={()=>setDriver(driver===row.key?null:row.key)}>{row.name}</button> : row.name}</th>
@@ -1115,7 +1737,7 @@ function DecisionStudioImpact({impact, format, V, baseline, revised}) {
   </section>;
 }
 
-function DecisionStudioResponse({groups, focused, level, format, gapLabel, onSimulate}) {
+function DecisionStudioResponse({groups, focused, level, format, gapLabel, onSimulate, compareGroup}) {
   const [targetId, setTargetId] = React.useState(() => groups.find(group=>group.id===focused?.id)?.id || groups[0]?.id);
   const [driver, setDriver] = React.useState('overtime');
   const [amount, setAmount] = React.useState('');
@@ -1123,6 +1745,7 @@ function DecisionStudioResponse({groups, focused, level, format, gapLabel, onSim
   const trial = React.useMemo(() => amount.trim() && group ? onSimulate(group,driver,Number(amount),level) : null,
     [group,driver,amount,level,onSimulate]);
   if (!group) return null;
+  const comparison = compareGroup?.(group,level);
   return <section className="ds-impact ds-response" aria-label="Test a planning change">
     <h3>Test a change</h3>
     <p className="ds-context">Hypothetical result for one skill and week. Demand inputs stay fixed.</p>
@@ -1146,16 +1769,20 @@ function DecisionStudioResponse({groups, focused, level, format, gapLabel, onSim
       <strong data-tone={trial.gap>0?'positive':undefined}>{gapLabel(trial.gap)}</strong>
       <small>{(trial.gap-group.gap)>=0?'+':''}{format(trial.gap-group.gap)} h vs selected plan</small>
     </p>}
-    <div className="ds-scroll"><table><thead><tr><th scope="col">Measure</th><th scope="col">Selected plan</th><th scope="col">Hypothetical</th></tr></thead>
-      <tbody><tr><th scope="row">Available hours</th><td>{format(group.capacity)}</td><td>{format(trial?.capacity ?? group.capacity)}</td></tr>
-      <tr><th scope="row">Required hours</th><td>{format(group.demand)}</td><td>{format(trial?.demand ?? group.demand)}</td></tr>
-      <tr><th scope="row">Capacity gap</th><td>{gapLabel(group.gap)}</td><td data-tone={trial?.gap>0?'positive':undefined}
-        aria-live="polite">{gapLabel(trial ? trial.gap : group.gap)}</td></tr></tbody></table></div>
+    <div className="ds-scroll"><table><thead><tr><th scope="col">Measure</th><th scope="col">Selected plan</th>
+      {comparison && <><th scope="col">Baseline</th><th scope="col">Change vs baseline</th></>}
+      <th scope="col">Hypothetical</th></tr></thead>
+      <tbody>{[['capacity','Available hours'],['demand','Required hours'],['gap','Capacity gap']].map(([measure,label])=>
+        <tr key={measure}><th scope="row">{label}</th><td>{decisionValue(measure,group[measure],format)}</td>
+          {comparison && <><td>{decisionValue(measure,comparison[measure].baseline,format)}</td>
+            <td>{decisionChange(measure,comparison[measure].change,format)}</td></>}
+          <td>{decisionValue(measure,trial ? trial[measure] : group[measure],format)}</td>
+        </tr>)}</tbody></table></div>
   </section>;
 }
 
-function DecisionStudioBreakdownEvidence({A,V,metric,format,bundle,baseline,assumptions,onClose}) {
-  const [side,setSide] = React.useState('plan');
+function DecisionStudioBreakdownEvidence({A,V,metric,format,bundle,baseline,assumptions,onClose,embedded=false}) {
+  const [side,setSide] = React.useState(metric.before && !metric.detail.planEvidence.length && metric.detail.baselineEvidence.length ? 'baseline' : 'plan');
   const [selectedWeek,setSelectedWeek] = React.useState('');
   const {key,title,detail,before} = metric;
   const [,label,unit] = decisionMeasure(key);
@@ -1172,10 +1799,12 @@ function DecisionStudioBreakdownEvidence({A,V,metric,format,bundle,baseline,assu
         weeks.set(week,total==null || entry.contribution==null ? null : total+entry.contribution);
       }
     }
-    return decisionPeriods(A,[...plan.keys(),...base.keys()],'week').map(key=>({
-      key,label:decisionPeriodLabel(key,true),plan:plan.get(key) ?? null,baseline:base.get(key) ?? null
-    }));
-  },[A,detail]);
+    return decisionPeriods(A,[...plan.keys(),...base.keys()],'week').map(key=>{
+      const selected = plan.get(key) ?? null, baseline = base.get(key) ?? null;
+      return {key,label:decisionPeriodLabel(key,true),plan:selected,baseline,
+        change:before && detail.value!=null ? decisionDifference(baseline,selected) : null};
+    });
+  },[A,detail,before]);
   const groups = new Map();
   for (const entry of entries) {
     if (selectedWeek && entry.cell.week!==selectedWeek) continue;
@@ -1188,11 +1817,11 @@ function DecisionStudioBreakdownEvidence({A,V,metric,format,bundle,baseline,assu
     });
   }
   const change = decisionChange(key,detail.value,format);
-  return <AnalyticsDrawer title={label+' breakdown'} subtitle={title} eyebrow="Decision Studio" panelClassName="ds-planning-drawer"
-    onClose={onClose}>
+  const contents = <>
     <section className="ds-drill-hero" data-measure={key}>
-      <p className="ds-drill-scope">{bundle?.scenarioId}{before && ' vs '+baseline?.scenarioId}</p>
-      <strong className="ds-drill-result">{before ? change : decisionValue(key,detail.planValue,format)}</strong>
+      {before ? <DecisionStudioPlanKey selected={bundle?.scenarioId} baseline={baseline?.scenarioId}/>
+        : <p className="ds-drill-scope">{bundle?.scenarioId}</p>}
+      <strong className="ds-drill-result">{before ? 'Δ '+change : decisionValue(key,detail.planValue,format)}</strong>
       {before && <dl>
         <div><dt>Baseline</dt><dd>{decisionValue(key,detail.baseValue,format)}</dd></div>
         <div><dt>Selected plan</dt><dd>{decisionValue(key,detail.planValue,format)}</dd></div>
@@ -1207,9 +1836,11 @@ function DecisionStudioBreakdownEvidence({A,V,metric,format,bundle,baseline,assu
         <DecisionStudioResponsiveTrend Trend={V.Trend} title={label+' contribution by week'} measure={key}
           subtitle={key==='fte'?'Weekly contributions to the selected period’s average FTE. Select a week to filter records.'
             : 'Select a week to filter records.'}
-          data={timeline} unit={unit} signed={timeline.some(row=>row.plan<0 || row.baseline<0)}
-          series={[{key:'plan',label:'Selected plan',color:'var(--ds-measure-accent, var(--ds-chart-plan))'},
-            ...(before ? [{key:'baseline',label:'Baseline',color:'var(--ds-chart-baseline, #9c6644)',dash:'6 4'}] : [])]}
+          data={timeline} unit={unit} signed={!!before || timeline.some(row=>row.plan<0)}
+          comparison={before ? [{label:'Plan values',plan:'plan',baseline:'baseline',change:'change'}] : undefined}
+          series={[{key:'plan',label:'Selected plan',color:before?'var(--ds-chart-plan)':'var(--ds-measure-accent, var(--ds-chart-plan))',
+            point:before?'circle':undefined,fill:!before},
+            ...(before ? [decisionBaselineSeries(),decisionDeltaSeries()] : [])]}
           selectedKey={selectedWeek} onSelect={row=>setSelectedWeek(current=>current===row.key?'':row.key)}
           actionLabel="Select a week" onClearSelection={()=>setSelectedWeek('')}/>}
       {finalDecisionBundle(selectedPlan) && <section className="ds-drill-section">
@@ -1221,20 +1852,20 @@ function DecisionStudioBreakdownEvidence({A,V,metric,format,bundle,baseline,assu
       {!groups.size && <p className="ds-context">{detail.title.endsWith('Other modeled adjustments')
         ? 'This figure reconciles modeled capacity with its source components.' : 'No source records for this breakdown in the selected plan.'}</p>}
     </div>
-  </AnalyticsDrawer>;
+  </>;
+  return embedded ? contents : <AnalyticsDrawer title={label+' breakdown'} subtitle={title} eyebrow="Decision Studio"
+    panelClassName="ds-planning-drawer" onClose={onClose}>{contents}</AnalyticsDrawer>;
 }
 
 function DecisionStudioMetricTimeline({A,V,report,before,measure,assumptions,geographyChanges,format,onSelect}) {
   const [requestedInterval,setInterval] = React.useState('');
   const [view,setView] = React.useState('working');
-  const [showBoth,setShowBoth] = React.useState(false);
   const weeks = [...new Set([...report.assessed,...(before?.assessed || [])].map(group=>group.week))];
   const timeScales = [['week','Weekly'],['month','Monthly'],['quarter','Quarterly'],['year','Yearly']]
     .filter(([id])=>new Set(weeks.map(week=>A.calendarPeriod(week,id))).size>1);
   const interval = requestedInterval || (timeScales.some(([id])=>id==='month') ? 'month' : 'week');
   const rosterView = measure==='downtime' && view==='working';
   const rosterComparison = !!before && ['fte','roster'].includes(measure);
-  const deltaView = rosterComparison && !showBoth;
   const [,label,unit] = decisionMeasure(measure);
   const rows = React.useMemo(()=>{
     const byPeriod = source => {
@@ -1253,50 +1884,58 @@ function DecisionStudioMetricTimeline({A,V,report,before,measure,assumptions,geo
       const plan = A.planningSummary(selected.get(key) || [],report.level,assumptions);
       const base = before && A.planningSummary(baseline.get(key) || [],before.level,assumptions);
       const matched = base && measure==='gap' ? A.planningImpact(base,plan,geographyChanges,assumptions,false) : null;
-      const selectedValue = matched ? matched.gapAfter : A.planningMeasures(plan)[measure];
+      const comparison = decisionComparison(A,plan,base,measure,geographyChanges,assumptions,matched);
+      const selectedValue = comparison ? comparison.selected : A.planningMeasures(plan)[measure];
       const gross = measure==='gap' && selectedValue!=null
-        ? matched ? A.planningSummary(matched.pairs.flatMap(pair=>pair.after.cells),plan.level,assumptions).grossShortfall
+        ? matched?.pairs.length ? A.planningSummary(matched.pairs.flatMap(pair=>pair.after.cells),plan.level,assumptions).grossShortfall
           : plan.grossShortfall
         : null;
+      const compareRoster = rosterView && comparison?.change!=null;
       return {
         key,label:decisionPeriodLabel(key,true),report:plan,before:base,
         selected:selectedValue,grossMarker:gross>Math.max(0,-selectedValue)+1e-8 ? -gross : null,
-        baseline:matched ? matched.gapBefore : base ? A.planningMeasures(base)[measure] : null,
-        change:matched ? matched.delta : A.planningMeasureChange(base,plan,measure,geographyChanges,assumptions),
-        pairs:matched?.pairs,
+        baseline:comparison?.baseline,change:comparison?.change,
+        pairs:matched?.pairs.length ? matched.pairs : null,
         core:rosterHours(plan), working:workingHours(plan),
-        baselineCore:rosterHours(base), baselineWorking:workingHours(base)
+        baselineCore:rosterHours(base), baselineWorking:workingHours(base),
+        coreChange:compareRoster ? decisionDifference(rosterHours(base),rosterHours(plan)) : null,
+        workingChange:compareRoster ? decisionDifference(workingHours(base),workingHours(plan)) : null
       };
     });
-  },[A,report,before,interval,assumptions,geographyChanges,measure]);
+  },[A,report,before,interval,assumptions,geographyChanges,measure,rosterView]);
   if (!timeScales.length) return null;
   if (!rows.some(row=>row.selected!=null || row.baseline!=null || rosterView && (row.core!=null || row.baselineCore!=null))) {
     return <p className="ds-context">{measure==='gap' && before
       ? 'No matching groups have an assessed gap in this period range.' : 'No assessed figures are available for this timeline.'}</p>;
   }
-  const series = deltaView ? [{key:'change',label:'Change vs baseline',color:'var(--ds-measure-accent, var(--ds-chart-plan))'}]
-    : rosterView ? [
-    {key:'working',label:'After downtime',color:'var(--ds-chart-capacity)',bar:true},
-    {key:'core',label:'Assessed roster',color:'var(--ds-chart-demand)'},
+  const series = rosterView ? [
+    {key:'working',label:before?'Selected plan · After downtime':'After downtime',color:'var(--ds-chart-capacity)',bar:true},
+    {key:'core',label:before?'Selected plan · Assessed roster':'Assessed roster',color:'var(--ds-chart-demand)',
+      point:before?'circle':undefined,fill:!before},
     ...(before ? [
-      {key:'baselineWorking',label:'Baseline after downtime',color:'var(--ds-chart-baseline, #9c6644)',bar:true},
-      {key:'baselineCore',label:'Baseline roster',color:'var(--ds-chart-fte, #7c3aed)',dash:'6 4'}
+      {...decisionBaselineSeries('baselineWorking','Baseline · After downtime','var(--ds-chart-capacity-baseline)'),
+        bar:true,barFill:'var(--ds-chart-capacity-baseline-fill)'},
+      {...decisionBaselineSeries('baselineCore','Baseline · Assessed roster','var(--ds-chart-demand-baseline)'),
+        barFill:'var(--ds-chart-demand-baseline-fill)'},
+      decisionDeltaSeries('workingChange','Change (Δ) · After downtime','var(--ds-chart-capacity)'),
+      decisionDeltaSeries('coreChange','Change (Δ) · Assessed roster','var(--ds-chart-demand)')
     ] : [])
   ] : [
-    {key:'selected',label:measure==='gap'?'Net gap':'Selected plan',color:'var(--ds-measure-accent, var(--ds-chart-plan))',
-      bar:measure==='gap',signedColors:measure==='gap'},
-    ...(before ? [{key:'baseline',label:'Baseline',color:'var(--ds-chart-baseline, #9c6644)',dash:'6 4'}] : []),
+    {key:'selected',label:measure==='gap' && !before?'Net gap (− shortfall, + surplus)':'Selected plan',
+      color:before?'var(--ds-chart-plan)':'var(--ds-measure-accent, var(--ds-chart-plan))',
+      bar:measure==='gap',signedColors:measure==='gap' && !before,point:before?'circle':undefined,fill:!before},
+    ...(before ? [decisionBaselineSeries(),decisionDeltaSeries()] : []),
     ...(measure==='gap' && rows.some(row=>row.grossMarker!=null) ? [
-      {key:'grossMarker',label:'Gross shortfall',color:'var(--ds-shortfall-marker)',marker:true,absolute:true}
+      {key:'grossMarker',label:before?'Selected plan · Gross shortfall':'Gross shortfall',color:'var(--ds-shortfall-marker)',marker:true,absolute:true}
     ] : [])
   ];
   const open = row=>onSelect({...row,label:decisionPeriodLabel(row.key),includeRoster:rosterView},
     (rosterView ? row.core : row.selected)==null && (rosterView ? row.baselineCore : row.baseline)!=null ? 'baseline' : 'plan');
   return <section className="ds-metric-history">
     <DecisionStudioResponsiveTrend Trend={V.Trend} data={rows} measure={rosterView?'capacity':measure}
-      title={rosterView?'Roster hours and availability':deltaView?label+' change by period':label+' timeline'}
+      title={rosterView?'Roster hours and availability':label+' timeline'}
       subtitle={rosterView?'Assessed hours before and after downtime. Select a period to see its records.'
-        : measure==='gap' && before?'Matched groups only. Select a period to see its records.'
+        : measure==='gap' ? [before && 'Gap change uses matched groups.',series.some(s=>s.marker) && 'Gross shortfall dots are plotted below zero.'].filter(Boolean).join(' ')
         : measure==='fte'?'Average FTE per roster week. Select a period to see its records.'
         : 'Select a period to see its records.'}
       tools={<div className="ds-history-controls">
@@ -1308,28 +1947,32 @@ function DecisionStudioMetricTimeline({A,V,report,before,measure,assumptions,geo
           {[['working','Roster hours'],['measure','Downtime']].map(([id,name])=>
             <button key={id} type="button" aria-pressed={view===id} onClick={()=>setView(id)}>{name}</button>)}
         </div>}
-        {rosterComparison && <label className="ds-history-toggle">
-          <input type="checkbox" checked={showBoth} onChange={event=>setShowBoth(event.target.checked)}/> Show both plans
-        </label>}
       </div>}
-      unit={unit} signed={measure==='gap' || deltaView} series={series} onSelect={open}
+      unit={unit} signed={measure==='gap' || !!before} series={series} onSelect={open}
+      comparison={!before ? undefined : rosterView
+        ? [{label:'Assessed roster',plan:'core',baseline:'baselineCore',change:'coreChange'},
+          {label:'After downtime',plan:'working',baseline:'baselineWorking',change:'workingChange'}]
+        : [{label:'Plan values',plan:'selected',baseline:'baseline',change:'change',marker:'grossMarker'}]}
       actionLabel={rosterComparison?'Select a period to see its workforce breakdown.':'Select a period to open records.'}/>
-    {deltaView && !rows.some(row=>row.change!=null) &&
-      <p className="ds-context">No periods have matching assessed scope. Use Show both plans to review their figures.</p>}
+    {before && !rows.some(row=>row.change!=null) &&
+      <p className="ds-context">Change is unavailable because no periods have matching assessed scope.</p>}
     <details className="ds-drill-section"><summary>{label} figures by period</summary>
       <div className="ds-scroll" tabIndex="0" aria-label={label+' figures by period'}>
         <table><thead><tr><th scope="col">Period</th><th scope="col">Selected plan</th>
           {before && <><th scope="col">Baseline</th><th scope="col">Change</th></>}
-          {rosterView && <><th scope="col">Assessed roster</th><th scope="col">After downtime</th><th scope="col">Availability</th></>}
+          {rosterView && <><th scope="col">Assessed roster</th><th scope="col">After downtime</th>{!before && <th scope="col">Availability</th>}</>}
         </tr></thead><tbody>{rows.map(row=><tr key={row.key}><th scope="row">
           <button type="button" className="ds-drill-link" onClick={()=>open(row)}>
             {row.label} <AnalyticsIcon name="chevron" size={11}/></button></th>
           <td>{decisionValue(measure,row.selected,format)}</td>
           {before && <><td>{decisionValue(measure,row.baseline,format)}</td>
             <td>{decisionChange(measure,row.change,format)}</td></>}
-          {rosterView && <><td>{decisionValue('roster',row.core,format)}</td>
+          {rosterView && (before ? <>
+            <td><DecisionStudioPlanValues measure="roster" values={{selected:row.core,baseline:row.baselineCore,change:row.coreChange}} format={format}/></td>
+            <td><DecisionStudioPlanValues measure="roster" values={{selected:row.working,baseline:row.baselineWorking,change:row.workingChange}} format={format}/></td>
+          </> : <><td>{decisionValue('roster',row.core,format)}</td>
             <td>{decisionValue('roster',row.working,format)}</td>
-            <td>{row.report.downtimeRate==null?'Unavailable':format(100-row.report.downtimeRate)+'%'}</td></>}
+            <td>{row.report.downtimeRate==null?'Unavailable':format(100-row.report.downtimeRate)+'%'}</td></>)}
         </tr>)}</tbody></table>
       </div>
     </details>
@@ -1339,7 +1982,20 @@ function DecisionStudioMetricTimeline({A,V,report,before,measure,assumptions,geo
 function DecisionStudioComparisonBars({rows,measure,format,onSelect,bullet=false,active}) {
   const scale = Math.max(1,...rows.map(row=>bullet ? Math.max(row.plan ?? 0,row.change!=null ? row.baseline ?? 0 : 0)
     : Math.abs(row.change ?? 0)));
-  return <ul className="ds-comparison-bars">
+  return <>
+    <div className="ds-visual-key" role="group" aria-label="Comparison bar key">
+      {bullet ? <>
+        <span><i data-mark="plan" aria-hidden="true"/>Selected plan hours</span>
+        <span><i data-mark="baseline" aria-hidden="true"/>Baseline hours in matched scope</span>
+        <span className="ds-compare-value" data-tone="worse">Δ + More downtime</span>
+        <span className="ds-compare-value" data-tone="better">Δ − Less downtime</span>
+      </> : <>
+        <span><i data-mark="zero" aria-hidden="true"/>0 No change</span>
+        <span><i data-mark="decrease" aria-hidden="true"/>− Decrease</span>
+        <span><i data-mark="increase" aria-hidden="true"/>+ Increase</span>
+      </>}
+    </div>
+    <ul className="ds-comparison-bars">
     {rows.map(row=>{
       const value = bullet ? row.plan : row.change;
       const width = 100*Math.abs(value ?? 0)/scale*(bullet?1:.5);
@@ -1349,22 +2005,22 @@ function DecisionStudioComparisonBars({rows,measure,format,onSelect,bullet=false
         <button type="button" className="ds-compare-row" aria-expanded={bullet ? active===row.id : undefined}
           onClick={()=>onSelect(row)}>
           <span className="ds-compare-label"><strong>{row.name}</strong>
-            <small>{bullet
-              ? 'Plan '+decisionValue(measure,row.plan,format)+' · Baseline '+decisionValue(measure,row.baseline,format)
-              : 'Plan '+decisionValue(measure,row.plan,format)+(row.share==null?'':' · '+format(row.share)+'% share')}</small>
+            <small>Selected plan {decisionValue(measure,row.plan,format)} · Baseline {decisionValue(measure,row.baseline,format)}
+              {!bullet && row.share!=null && ' · '+format(row.share)+'% selected share'}</small>
           </span>
           <span className="ds-compare-track" data-centred={!bullet} aria-hidden="true">
-            {value!=null && <span className="ds-compare-fill" data-tone={tone}
+            {value!=null && <span className="ds-compare-fill" data-tone={bullet?'plan':tone}
               style={{width:width+'%',left:bullet?'0%':(value<0 ? 50-width : 50)+'%'}}/>}
             {bullet && row.change!=null && <span className="ds-baseline-marker"
               style={{left:100*row.baseline/scale+'%'}}/>}
           </span>
-          <strong className="ds-compare-value" data-tone={tone}>{decisionChange(measure,row.change,format)}</strong>
+          <strong className="ds-compare-value" data-tone={tone}>Δ {decisionChange(measure,row.change,format)}</strong>
           <AnalyticsIcon name="chevron" size={13}/>
         </button>
       </li>;
     })}
-  </ul>;
+    </ul>
+  </>;
 }
 
 const decisionLocationKey = (cell,fields) => JSON.stringify(fields.map(key=>cell[key] || ''));
@@ -1398,7 +2054,7 @@ function DecisionStudioCapacityDistribution({A,V,report,before,assumptions,geogr
   const plan = grouped(report), baseline = grouped(before);
   const scoped = (summary,group) => group && A.planningSummary(group.cells,summary.level,assumptions);
   const shareEnabled = report.capacity>0 && [...plan.values()].every(group=>group.value>=0);
-  const changes = side==='change' ? [...new Set([...plan.keys(),...baseline.keys()])].map(id=>{
+  const changes = before ? [...new Set([...plan.keys(),...baseline.keys()])].map(id=>{
     const current = plan.get(id), previous = baseline.get(id);
     return {
       id,name:(current || previous).name,plan:current?.value,baseline:previous?.value,
@@ -1409,7 +2065,7 @@ function DecisionStudioCapacityDistribution({A,V,report,before,assumptions,geogr
     || a.name.localeCompare(b.name)) : [];
   const source = side==='baseline' ? before : report;
   const segments = [...(side==='baseline' ? baseline : plan).values()].sort((a,b)=>b.value-a.value);
-  const title = 'Available capacity by '+level;
+  const title = (side==='baseline'?'Baseline · ':'Selected plan · ')+'Available capacity by '+level;
   const open = selected=>onSelect({
     label:selected.name,report:scoped(report,plan.get(selected.id)),before:scoped(before,baseline.get(selected.id))
   },side==='baseline' || !plan.has(selected.id) ? 'baseline' : 'plan');
@@ -1439,6 +2095,9 @@ function DecisionStudioCapacityDistribution({A,V,report,before,assumptions,geogr
       : segments.length ? <V.Bars title={title} subtitle="Select a location to see its capacity records." rows={segments}
         showDrilldown diverging={segments.some(segment=>segment.value<0)} onSelect={open}/>
       : <p className="ds-context">No assessed capacity for this plan in the selected scope.</p>}
+    {before && side!=='change' && <details className="ds-drill-section" open><summary>Selected plan, baseline and change by {level}</summary>
+      <DecisionStudioComparisonBars rows={changes} measure="capacity" format={format} onSelect={open}/>
+    </details>}
   </section>;
 }
 
@@ -1460,10 +2119,10 @@ function DecisionStudioProductivity({A,report,before,productivity,baselineProduc
     <p className="ds-context">Configured jobs per day from the plan inputs.</p>
     <div className="ds-scroll" tabIndex="0" aria-label="Productivity rates by skill">
       <table><thead><tr><th scope="col">Skill</th><th scope="col">Selected plan</th>
-        {before && <th scope="col">Baseline</th>}
+        {before && <><th scope="col">Baseline</th><th scope="col">Change (Δ)</th></>}
       </tr></thead><tbody>{skills.map(skill=><tr key={skill}>
         <th scope="row">{skill}</th><td>{value(selected.get(skill))}</td>
-        {before && <td>{value(baseline.get(skill))}</td>}
+        {before && <><td>{value(baseline.get(skill))}</td><td>{value(decisionDifference(baseline.get(skill),selected.get(skill)))}</td></>}
       </tr>)}</tbody></table>
     </div>
   </details>;
@@ -1482,26 +2141,88 @@ function DecisionStudioDowntimeCategories({V,report,before,plan,baseline,compara
     }).sort((a,b)=>(b.change==null ? b.plan ?? -1 : Math.abs(b.change))-(a.change==null ? a.plan ?? -1 : Math.abs(a.change)));
   const id = JSON.stringify([category]);
   const side = plan.has(id) ? 'plan' : 'baseline';
-  const types = [...(side==='plan' ? plan : baseline).values()].filter(part=>part.path.length===2 && part.path[0]===category);
+  const types = [...new Map([...plan,...baseline])].filter(([,part])=>part.path.length===2 && part.path[0]===category);
   const select = row=>onCategory(row.name===category ? null : row.name);
   return <div className="ds-downtime-breakdown">
     {before ? <section className="ds-drill-section">
       <h3>Downtime by category</h3>
-      <p className="ds-context">The bar shows selected-plan hours. The marker shows baseline hours on matching assessed scope.</p>
       <DecisionStudioComparisonBars rows={categories} measure="downtime" format={format}
         onSelect={select} bullet active={id}/>
     </section> : <V.Bars title="Downtime by category" subtitle="Select a category to see its types and records."
       rows={categories.map(row=>({...row,value:row.plan}))} showDrilldown onSelect={select}/>}
-    {category && <section className="ds-drill-section"><h3>{category} · {side==='plan'?'Selected plan':'Baseline'}</h3>
-      <dl className="ds-component-list">{types.map(({path,value})=><div key={path[1]}><dt>
-        <button type="button" className="ds-drill-link" onClick={()=>onRecords(path[1],side)}>
+    {category && <section className="ds-drill-section"><h3>{category}</h3>
+      <dl className="ds-component-list">{types.map(([id,{path}])=>{
+        const selected = value(plan,report,id), base = value(baseline,before,id);
+        return <div key={id}><dt>
+        <button type="button" className="ds-drill-link" onClick={()=>onRecords(path[1],plan.has(id)?'plan':'baseline')}>
           {path[1]} <AnalyticsIcon name="chevron" size={11}/></button></dt>
-        <dd>{decisionValue('downtime',value,format)}</dd></div>)}</dl>
+        <dd>{before ? <DecisionStudioPlanValues measure="downtime" format={format}
+          values={{selected,baseline:base,change:comparable ? decisionDifference(base,selected) : null}}/>
+          : decisionValue('downtime',selected,format)}</dd></div>;
+      })}</dl>
       <button type="button" className="ds-drill-link" onClick={()=>onRecords(null,side)}>
         Open category records <AnalyticsIcon name="chevron" size={13}/></button>
       <button type="button" className="ds-drill-link" onClick={()=>onCategory(null)}>Clear category</button>
     </section>}
   </div>;
+}
+
+function DecisionStudioCapacityComponents({V,plan,baseline,values,format}) {
+  const planParts = new Map(plan.map(({path,value})=>[path[0],value]));
+  const baseParts = new Map(baseline.map(({path,value})=>[path[0],value]));
+  const parts = [...new Set([...planParts.keys(),...baseParts.keys()])].map(name=>{
+    const selected = values.selected==null ? null : planParts.get(name) ?? 0;
+    const baseline = values.baseline==null ? null : baseParts.get(name) ?? 0;
+    return {name,selected,baseline,change:values.change==null ? null : decisionDifference(baseline,selected)};
+  });
+  const steps = [{name:'Baseline',value:values.baseline,total:true},
+    ...parts.filter(part=>part.change).map(part=>({name:part.name,value:part.change})),
+    {name:'Selected plan',value:values.selected,total:true}];
+  return <>
+    {values.change!=null && <V.Waterfall title="Change in available hours" {...decisionWaterfall(steps,true)}/>}
+    <div className="ds-scroll" tabIndex="0" aria-label="Capacity components by plan">
+      <table><thead><tr><th scope="col">Capacity component</th><th scope="col">Selected plan</th>
+        <th scope="col">Baseline</th><th scope="col">Change (Δ)</th></tr></thead>
+        <tbody>{[...parts,{name:'Available hours',...values}].map(row=><tr key={row.name}>
+          <th scope="row">{row.name}</th><td>{decisionValue('capacity',row.selected,format)}</td>
+          <td>{decisionValue('capacity',row.baseline,format)}</td><td>{decisionChange('capacity',row.change,format)}</td>
+        </tr>)}</tbody></table>
+    </div>
+  </>;
+}
+
+function DecisionStudioDemandComparison({report,before,measure,canCompare,format}) {
+  const collect = source=>{
+    const rows = new Map();
+    const known = new Set();
+    for (const {row,cell,hours} of source.evidence) {
+      if (row.source!=='demand_input') continue;
+      const location = [cell.region,cell.area,row.patch,row.skill,cell.week];
+      const scope = JSON.stringify(location);
+      const id = JSON.stringify([...location,row.workCode]);
+      const value = measure==='jobs' ? row.jobs : hours;
+      if (value!=null) known.add(scope);
+      if (!rows.has(id)) rows.set(id,{scope,patch:row.patch,week:cell.week,code:row.workCode,skill:row.skill,value});
+      else {
+        const existing = rows.get(id);
+        existing.value = existing.value==null || value==null ? null : existing.value+value;
+      }
+    }
+    return {rows,known};
+  };
+  const plan = collect(report), base = collect(before);
+  const rows = [...new Map([...plan.rows,...base.rows])].map(([id,row])=>{
+    const value = side=>side.rows.has(id) ? side.rows.get(id).value : side.known.has(row.scope) ? 0 : null;
+    const selected = value(plan), baseline = value(base);
+    return {...row,selected,baseline,change:canCompare ? decisionDifference(baseline,selected) : null};
+  }).sort((a,b)=>(b.selected ?? b.baseline ?? 0)-(a.selected ?? a.baseline ?? 0));
+  const title = measure==='jobs' ? 'Forecast jobs by work code and week' : 'Required hours by work code and week';
+  return <AnalyticsTable title={title} rows={rows} searchable={false} pageSize={12} columns={[
+    {key:'patch',label:'Patch'},{key:'week',label:'Week'},{key:'skill',label:'Skill'},{key:'code',label:'Work code'},
+    {key:'selected',label:'Selected plan',render:row=>decisionValue(measure,row.selected,format)},
+    {key:'baseline',label:'Baseline',render:row=>decisionValue(measure,row.baseline,format)},
+    {key:'change',label:'Change (Δ)',render:row=>decisionChange(measure,row.change,format)}
+  ]}/>;
 }
 
 function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, assumptions, bundle, baseline, V,
@@ -1511,19 +2232,14 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
   const [category, setCategory] = React.useState(null);
   const [downtimeType, setDowntimeType] = React.useState(null);
   const [rosterPath, setRosterPath] = React.useState(null);
-  const [recordSide, setRecordSide] = React.useState('plan');
+  const [recordSide, setRecordSide] = React.useState(metric.before && !metric.report.evidence.length ? 'baseline' : 'plan');
   const [stage, setStage] = React.useState(metric.sourceBundle ? 'records' : 'breakdown');
   const [chartView,setChartView] = React.useState('');
   const {report,before,key,title,impact,matrixChange} = metric;
   const measures = A.planningMeasures(report);
   const baselineMeasures = before && A.planningMeasures(before);
-  const comparisonFor = id => id==='gap' ? {
-    baseline:gapImpact.gapBefore, selected:gapImpact.gapAfter, change:gapImpact.delta
-  } : {
-    baseline:baselineMeasures[id], selected:measures[id],
-    change:A.planningMeasureChange(before,report,id,geographyChanges,assumptions)
-  };
   const gapImpact = before && (impact || A.planningImpact(before,report,geographyChanges,assumptions,false));
+  const comparisonFor = id => decisionComparison(A,report,before,id,geographyChanges,assumptions,gapImpact);
   const comparison = before && comparisonFor(key);
   const filteredComparison = key==='gap' && matrixChange && gapImpact.delta!=null;
   const recordReport = recordSide==='baseline' ? (recordScope ? recordScope.before : before)
@@ -1535,10 +2251,26 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
   const rowLabel = finalRecords ? 'Plan row' : 'Source row';
   const isShortfallMeasure = key==='gap' || key==='shortage';
   const hours = value => value==null?'Unavailable':format(value)+' h';
-  const heatRows = report.assessed.map(row => ({...row,region:[row.region, report.level==='area' && row.area,
-    report.level==='patch' && row.patch].filter(Boolean).join(' / '),coverage:row.comparable && row.demand > 0 ? 100*row.capacity/row.demand : null}));
+  const selectedGroups = new Map(report.assessed.map(group=>[group.id,group]));
+  const baselineGroups = new Map((before?.assessed || []).map(group=>[group.id,group]));
+  const gapPairs = new Map((gapImpact?.pairs || []).map(pair=>[pair.after.id,pair]));
+  const groupValues = (selected,baseline)=>{
+    const pair = gapPairs.get((selected || baseline).id);
+    return {selected:selected?.gap,baseline:baseline?.gap,change:pair ? decisionDifference(pair.before.gap,pair.after.gap) : null};
+  };
+  const heatRows = [...new Map([...selectedGroups,...baselineGroups])].map(([id,row])=>{
+    const comparison = before && groupValues(selectedGroups.get(id),baselineGroups.get(id));
+    return {...row,region:[row.region, report.level==='area' && row.area,
+      report.level==='patch' && row.patch].filter(Boolean).join(' / '),
+      gap:comparison ? comparison.change : row.gap,comparison,
+      coverage:row.comparable && row.demand > 0 ? 100*row.capacity/row.demand : null};
+  });
   const showHeatmap = new Set(heatRows.map(row=>row.skill)).size>1 && new Set(heatRows.map(row=>row.week)).size>1;
   const shortage = report.assessed.filter(row=>row.gap<0).sort((a,b)=>a.gap-b.gap || a.week.localeCompare(b.week));
+  const comparedShortages = before ? [...new Map([...selectedGroups,...baselineGroups]).values()]
+    .filter(group=>selectedGroups.get(group.id)?.gap<0 || baselineGroups.get(group.id)?.gap<0)
+    .sort((a,b)=>Math.min(selectedGroups.get(a.id)?.gap ?? 0,baselineGroups.get(a.id)?.gap ?? 0)-
+      Math.min(selectedGroups.get(b.id)?.gap ?? 0,baselineGroups.get(b.id)?.gap ?? 0)) : shortage;
   const recordPairs = recordScope ? recordScope.pairs : filteredComparison ? gapImpact.pairs : null;
   const evidenceCells = focus ? focus.cells : recordPairs ? recordPairs.flatMap(pair=>
     (recordSide==='baseline' ? pair.before : pair.after).cells) : null;
@@ -1582,12 +2314,22 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
   const capacityParts = key==='capacity' && stage==='breakdown'
     ? [...A.planningBreakdown(report,key,'breakdown',assumptions).values()].filter(part=>part.path.length===1)
     : [];
+  const baselineCapacityParts = key==='capacity' && before && stage==='breakdown'
+    ? [...A.planningBreakdown(before,key,'breakdown',assumptions).values()].filter(part=>part.path.length===1)
+    : [];
   const planDowntime = key==='downtime' && stage==='breakdown' ? A.planningBreakdown(report,key,'breakdown',assumptions) : new Map();
   const baselineDowntime = key==='downtime' && before && stage==='breakdown' ? A.planningBreakdown(before,key,'breakdown',assumptions) : new Map();
   const rankedDemand = [...relevant.filter(entry=>entry.row.source==='demand_input')]
     .sort((a,b)=>(b.hours??-1)-(a.hours??-1));
   const local = report.assessed.flatMap(row=>row.cells).filter(row=>row.patch && row.gap<0);
   const localGroups = isShortfallMeasure ? A.planningSummary(local,'patch',assumptions).assessed : [];
+  const patchGroups = React.useMemo(()=>{
+    const index = source=>new Map(A.planningSummary(source.assessed.flatMap(group=>group.cells).filter(cell=>cell.patch),
+      'patch',assumptions).assessed.map(group=>[group.id,group]));
+    return before && isShortfallMeasure ? {selected:index(report),baseline:index(before)} : null;
+  },[A,before,report,assumptions,isShortfallMeasure]);
+  const comparedLocalGroups = patchGroups ? [...new Map([...patchGroups.selected,...patchGroups.baseline]).values()]
+    .filter(group=>patchGroups.selected.get(group.id)?.gap<0 || patchGroups.baseline.get(group.id)?.gap<0) : localGroups;
   const useLocal = !shortage.length || localGroups.some(group=>group.id===focus?.id);
   const responseLevel = useLocal ? 'patch' : report.level;
   const responseGroups = metric.sourceBundle ? [] : useLocal ? localGroups : shortage;
@@ -1619,6 +2361,16 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
     demand:finalPlan ? [['Required hours',hours(report.demand)]]
       : [['Matched hours',hours(report.demand)],['Unmatched job rows',format(relevant.filter(entry=>entry.hours===null).length)]]
   }[key] || [];
+  const figureMeasures = {Required:'demand','Required hours':'demand',Available:'capacity','Gross shortfall':'shortage',
+    'Net imbalance':'gap','Allocated roster hours':'roster','Average allocated FTE':'fte',Roster:'roster',Downtime:'downtime'};
+  const figureStats = {
+    'Assessed roster':['downtime',r=>r.downtime!=null ? r.assessedRoster : null,'h'],
+    'Roster availability':['downtime',r=>r.downtimeRate!=null ? 100-r.downtimeRate : null,'%','pp'],
+    'Downtime share':['downtime',r=>r.downtimeRate,'%','pp'],
+    'Weeks used for FTE':['fte',r=>r.rosterWeeks ? r.fteWeeks : null,'weeks'],
+    'Weeks in roster':['roster',r=>r.rosterWeeks || null,'weeks'],
+    'Eligible people':['fte',r=>r.headcount,'people']
+  };
   if (firstWeek) figures.push(['First short week',firstWeek.week],['Worst short week',worstWeek.week+' · '+hours(worstWeek.gross)]);
   const explanation = {
     gap:report.gap==null ? 'Demand and capacity could not be paired for this selection.'
@@ -1659,7 +2411,7 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
     ...(hasLocations && compareCapacity ? [['locations','By location']] : []),
     ...(hasTimeline ? [['trend','Trend']] : []),
     ...(hasLocations && !compareCapacity ? [['locations','By location']] : []),
-    ...(key==='capacity' && report.capacity!=null && capacityParts.length ? [['components','Capacity components']] : []),
+    ...(key==='capacity' && capacityParts.length+baselineCapacityParts.length ? [['components','Capacity components']] : []),
     ...(isShortfallMeasure && metric.impact ? [['drivers','Change drivers']] : []),
     ...(isShortfallMeasure && showHeatmap ? [['heatmap','Heatmap']] : [])
   ];
@@ -1672,32 +2424,69 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
     return <section className="ds-drill-section">
       <h3>{heading}</h3>
       <p className="ds-context">Select a group to open its contributing records.</p>
-      <div className="ds-drill-groups">{groups.map(group=><button type="button" key={group.id} onClick={()=>openRecords(group)}>
+      <div className="ds-drill-groups">{groups.map(group=><button type="button" key={group.id}
+        onClick={()=>localList ? openLocalGroup(group) : openComparedGroup(group)}>
         <span><strong>{(localList ? group.patch : [group.region,report.level!=='region' && group.area,report.level==='patch' && group.patch].filter(Boolean).join(' / '))+' · '+group.skill}</strong>
           <small>Week of {group.week}</small></span>
-        <b>{gapLabel(group.gap)}</b><AnalyticsIcon name="chevron" size={14}/>
+        {before ? <DecisionStudioPlanValues measure="gap" format={format} values={localList
+          ? localComparison(group) : groupValues(selectedGroups.get(group.id),baselineGroups.get(group.id))}/>
+          : <b>{gapLabel(group.gap)}</b>}<AnalyticsIcon name="chevron" size={14}/>
       </button>)}</div>
     </section>;
   }
-  return <AnalyticsDrawer title={metricTitle} subtitle={bundle?.scenarioId} eyebrow="Decision Studio" panelClassName="ds-planning-drawer"
+  const openComparedGroup = row=>{
+    if (!before) {openRecords(row);return;}
+    const selected = selectedGroups.get(row.id), base = baselineGroups.get(row.id);
+    const label = [row.region,row.area,row.patch,row.skill,row.week].filter(Boolean).join(' · ');
+    const scopedReport = group=>A.planningSummary(group?.cells || [],report.level,assumptions);
+    openScopedRecords({label,report:scopedReport(selected),before:scopedReport(base)},selected ? 'plan' : 'baseline');
+  };
+  const localReports = group=>{
+    const scope = side=>A.planningSummary(patchGroups[side].get(group.id)?.cells || [],'patch',assumptions);
+    return {report:scope('selected'),before:scope('baseline')};
+  };
+  const localComparison = group=>{
+    const local = localReports(group);
+    return decisionComparison(A,local.report,local.before,'gap',geographyChanges,assumptions);
+  };
+  const openLocalGroup = group=>before
+    ? openScopedRecords({...localReports(group),label:[group.patch,group.skill,group.week].join(' · ')},
+      patchGroups.selected.has(group.id) ? 'plan' : 'baseline')
+    : openRecords(group);
+  const headline = comparison && (matrixChange ? matrixChange.value : comparison.change);
+  return <AnalyticsDrawer title={metricTitle} subtitle={!before ? bundle?.scenarioId : undefined} eyebrow="Decision Studio" panelClassName="ds-planning-drawer"
     footer="Source records are read-only. What-if changes stay in this panel." onClose={onClose}>
     <section className="ds-drill-hero" data-measure={key} data-tone={key==='shortage'
       ? (matrixChange ? (matrixChange.value>0?'short':matrixChange.value<0?'spare':undefined) : gross>0?'short':undefined)
       : key==='gap' && (matrixChange ? matrixChange.value : report.gap)<0?'short'
       : key==='gap' && (matrixChange ? matrixChange.value : report.gap)>0?'spare':undefined}>
+      {before && <DecisionStudioPlanKey selected={bundle?.scenarioId} baseline={baseline?.scenarioId}/>}
       <p className="ds-drill-scope">{[...new Set([title,metric.scope].filter(Boolean).join(' · ').split(' · '))].join(' · ')}</p>
-      <strong className="ds-drill-result">{matrixChange ? decisionChange(key,matrixChange.value,format)
+      <strong className="ds-drill-result">{comparison ? 'Δ '+decisionChange(key,headline,format)
         : key==='gap' ? gapLabel(report.gap) : decisionValue(key,measures[key],format)}</strong>
       {comparison && <dl aria-label={key==='gap'?'Matched groups':'Comparison'}>
-        <div><dt>{key==='gap'?'Matched baseline':'Baseline'}</dt><dd>{decisionValue(key,comparison.baseline,format)}</dd></div>
-        <div><dt>{key==='gap'?'Matched selected plan':'Selected plan'}</dt><dd>{decisionValue(key,comparison.selected,format)}</dd></div>
-        {!matrixChange && <div><dt>Change</dt><dd>{decisionChange(key,comparison.change,format)}</dd></div>}
+        <div><dt>{key==='gap' && gapImpact.pairs.length?'Matched baseline':'Baseline'}</dt><dd>{decisionValue(key,comparison.baseline,format)}</dd></div>
+        <div><dt>{key==='gap' && gapImpact.pairs.length?'Matched selected plan':'Selected plan'}</dt><dd>{decisionValue(key,comparison.selected,format)}</dd></div>
+        <div><dt>Change</dt><dd>{decisionChange(key,headline,format)}</dd></div>
       </dl>}
       <p>{explanation}</p>
       {(report.partialByMeasure[key] || (matrixChange && before?.partialByMeasure[key])) &&
         <span className="ds-drill-coverage"><AnalyticsIcon name="info" size={13}/> Partial assessment</span>}
-      {figures.length>0 && <dl aria-label="Selected plan figures">{figures.map(([text,value])=>
-        <div key={text}><dt>{matrixChange ? 'Selected plan '+text.toLowerCase() : text}</dt><dd>{value}</dd></div>)}</dl>}
+      {figures.length>0 && <dl aria-label={before?'Supporting plan figures':'Selected plan figures'}>{figures.map(([text,value])=>{
+        const measure = figureMeasures[text];
+        const stat = figureStats[text];
+        const [coverage,read,unit,changeUnit=unit] = stat || [];
+        const current = before && stat ? read(report) : null, base = before && stat ? read(before) : null;
+        const change = before && stat && comparisonFor(coverage).change!=null ? decisionDifference(base,current) : null;
+        const number = (value,unit,isChange=false)=>value==null ? 'Unavailable'
+          : (isChange ? decisionSigned(value,format) : format(value))+(unit==='%'?'':' ')+unit;
+        return <div key={text}><dt>{before && !measure && !stat ? 'Selected plan '+text.toLowerCase() : text}</dt>
+          <dd>{before && measure ? <DecisionStudioPlanValues measure={measure} values={comparisonFor(measure)} format={format}/>
+            : before && stat ? <span className="ds-plan-values">
+              <span>Selected plan <b>{number(current,unit)}</b></span><span>Baseline <b>{number(base,unit)}</b></span>
+              <span>Change <b>{number(change,changeUnit,true)}</b></span>
+            </span> : value}</dd></div>;
+      })}</dl>}
     </section>
     <div className="ds-drill-nav" role="group" aria-label="Metric details">
       {tabs.map(([id,text,icon])=><button key={id} type="button" aria-pressed={stage===id}
@@ -1717,11 +2506,15 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
           plan={planDowntime} baseline={baselineDowntime} comparable={comparison?.change!=null}
           format={format} category={category} onCategory={setCategory}
           onRecords={(type,side)=>{setDowntimeType(type);setRecordSide(side);setStage('records');}}/>}
-        {activeChart==='components' && <V.Waterfall title="From roster to available hours"
-          steps={capacityParts.map(({path,value})=>({name:path[0],value}))
-            .concat([{name:'Available hours',value:report.capacity,total:true}])}/>}
+        {activeChart==='components' && (comparison
+          ? <DecisionStudioCapacityComponents V={V} plan={capacityParts} baseline={baselineCapacityParts} values={comparison} format={format}/>
+          : <V.Waterfall title="From roster to available hours" {...decisionWaterfall(
+            capacityParts.map(({path,value})=>({name:path[0],value}))
+              .concat([{name:'Available hours',value:report.capacity,total:true}]),false)}/>)}
         {activeChart==='drivers' && <DecisionStudioImpact impact={metric.impact} format={format} V={V} baseline={baseline} revised={bundle}/>}
-        {activeChart==='heatmap' && <V.Heatmap title="Gap by skill and week" rows={heatRows} onSelect={openRecords}/>}
+        {activeChart==='heatmap' && <V.Heatmap title={before?'Gap change by skill and week':'Gap by skill and week'}
+          subtitle={before?'Each cell shows selected plan − baseline in hours.':'Each cell shows the selected plan’s gap in hours.'}
+          comparison={!!before} rows={heatRows} onSelect={openComparedGroup}/>}
       </div>}
       {['fte','roster'].includes(key) && <section className="ds-drill-section"><h3>{key==='fte'?'How FTE is calculated':'How roster hours are calculated'}</h3>
         <p>{finalPlan?'Calculated roster hours are grouped by patch, skill and week.':'Weekly working hours are adjusted by each worker’s allocation.'}
@@ -1730,7 +2523,7 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
           <p className="ds-context">This location contributes to the parent’s {report.fteWeeks}-week FTE average.</p>}
         {rosterParts.size+baselineRosterParts.size>0 && <div className="ds-scroll" tabIndex="0" aria-label="Roster contributions">
           <table><thead><tr><th scope="col">Skill · Labour type</th><th scope="col">Selected plan</th>
-            {before && <th scope="col">Change</th>}</tr></thead>
+            {before && <><th scope="col">Baseline</th><th scope="col">Change (Δ)</th></>}</tr></thead>
             <tbody>{[...new Map([...rosterParts,...baselineRosterParts])].filter(([,part])=>part.path.length===2)
               .map(([id,{path}])=>{
                 const planValue = rosterParts.get(id)?.value ?? (measures[key]!=null ? 0 : null);
@@ -1739,7 +2532,8 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
                   setRosterPath(path);setRecordSide(rosterParts.has(id)?'plan':'baseline');setStage('records');
                 }}>{path.join(' · ')} <AnalyticsIcon name="chevron" size={11}/></button></th>
                   <td>{decisionValue(key,planValue,format)}</td>
-                  {before && <td>{decisionChange(key,comparison.change==null ? null : planValue-baseValue,format)}</td>}
+                  {before && <><td>{decisionValue(key,baseValue,format)}</td>
+                    <td>{decisionChange(key,comparison.change==null ? null : decisionDifference(baseValue,planValue),format)}</td></>}
                 </tr>;
               })}</tbody></table>
         </div>}
@@ -1751,15 +2545,17 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
         <DecisionStudioProductivity A={A} report={report} before={before} productivity={productivity}
           baselineProductivity={baselineProductivity} format={format}/>
       </>}
-      {['demand','jobs'].includes(key) && <AnalyticsTable title={finalPlan?'Required hours by work code and week':'Forecast work by job code and week'} rows={rankedDemand.map(({row,hours})=>({
+      {['demand','jobs'].includes(key) && (before
+        ? <DecisionStudioDemandComparison report={report} before={before} measure={key} canCompare={comparison.change!=null} format={format}/>
+        : <AnalyticsTable title={finalPlan?'Required hours by work code and week':'Forecast work by job code and week'} rows={rankedDemand.map(({row,hours})=>({
         patch:row.patch,week:row.week,code:row.workCode,jobs:row.jobs,duration:row.jobTime?.value,hours
       }))} searchable={false} pageSize={12} columns={[
         {key:'patch',label:'Patch'},{key:'week',label:'Week'},{key:'code',label:'Work code'},
         ...(finalPlan ? [] : [{key:'jobs',label:'Jobs'},{key:'duration',label:'Duration ('+assumptions.jobTimeUnit+')'}]),
         {key:'hours',label:'Required hours',render:row=>format(row.hours)}
-      ]}/>}
+      ]}/>)}
       {isShortfallMeasure && <>
-        {singleShortage ? <section className="ds-drill-section">
+        {singleShortage && !before ? <section className="ds-drill-section">
           <h3>What makes up this week’s capacity?</h3>
           {hasRosterBreakdown ? <dl className="ds-component-list">
             <div><dt>Allocated roster · {format(report.fte)} FTE</dt><dd>{hours(report.roster)}</dd></div>
@@ -1770,12 +2566,12 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
           </dl> : <p className="ds-context">The contributing inputs show which working hours and demand could be assessed.</p>}
           <button type="button" className="ds-evidence-action" onClick={()=>openRecords(shortage[0])}>
             View supporting records <AnalyticsIcon name="chevron" size={15}/></button>
-        </section> : groupList(shortage,'Shortfalls by skill and week')}
-        {report.level!=='patch' && localGroups.length>0 && <details className="ds-drill-section">
-          <summary>Shortfalls within patches · {localGroups.length} groups</summary>
-          {groupList(localGroups,'Patch detail',true)}
+        </section> : groupList(comparedShortages,'Shortfalls by skill and week')}
+        {report.level!=='patch' && comparedLocalGroups.length>0 && <details className="ds-drill-section">
+          <summary>Shortfalls within patches · {comparedLocalGroups.length} groups</summary>
+          {groupList(comparedLocalGroups,'Patch detail',true)}
         </details>}
-        {!shortage.length && !localGroups.length && report.comparable>0 && <p>No assessed groups are short in this selection.</p>}
+        {!comparedShortages.length && !comparedLocalGroups.length && report.comparable>0 && <p>No assessed groups are short in this selection.</p>}
       </>}
       {report.assessed.some(group=>group.cells.some(cell=>cell.unresolvedDowntime)) &&
         <p className="ds-drill-coverage">Some downtime records have no eligible roster for the same location and week.</p>}
@@ -1808,6 +2604,10 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
         <p className="ds-context">{focus ? [focus.patch || focus.area || focus.region,focus.skill,focus.week].filter(Boolean).join(' · ')
           : recordScope?.label || [category,downtimeType].filter(Boolean).join(' · ') || rosterPath?.join(' · ') ||
             (filteredComparison?'Records from the groups used in the gap comparison.':'Records used for the selected figure.')}</p>
+        {before && <DecisionStudioPlanValues measure={key} format={format} values={recordScope
+          ? decisionComparison(A,recordScope.report || A.planningSummary([],report.level,assumptions),
+            recordScope.before || A.planningSummary([],before.level,assumptions),key,geographyChanges,assumptions)
+          : comparison}/>}
         {(focus || recordScope || category || rosterPath) && <button type="button" className="ds-drill-link" onClick={()=>{
           setFocus(null);setRecordScope(null);setCategory(null);setDowntimeType(null);setRosterPath(null);
         }}>Show all records in this selection</button>}
@@ -1833,7 +2633,13 @@ function DecisionStudioEvidence({A, geographyChanges, metric, format, gapLabel, 
       </details>)}
     </div>}
     {stage==='test' && <div className="ds-drill-body"><DecisionStudioResponse groups={responseGroups} focused={focus} level={responseLevel}
-      format={format} gapLabel={gapLabel} onSimulate={onSimulate}/></div>}
+      format={format} gapLabel={gapLabel} onSimulate={onSimulate} compareGroup={before && ((group,level)=>{
+        const plan = A.planningSummary(group.cells,level,assumptions);
+        const base = level==='patch' ? localReports(group).before
+          : A.planningSummary(baselineGroups.get(group.id)?.cells || [],level,assumptions);
+        return Object.fromEntries(['capacity','demand','gap'].map(key=>
+          [key,decisionComparison(A,plan,base,key,geographyChanges,assumptions)]));
+      })}/></div>}
   </AnalyticsDrawer>;
 }
 
@@ -2020,6 +2826,7 @@ function AnalyticsWorkspace({
             }
           }
           setBusy(false);
+          clearTimeout(deadline);
         });
         return;
       }
@@ -2057,17 +2864,20 @@ function AnalyticsWorkspace({
         setBundle(data);
       } else setBaseline(data);
       if (role === 'current') setBusy(false);
+      if (!Object.keys(requestState.current).length) clearTimeout(deadline);
     };
     window.addEventListener('capacity-analytics-data', receive);
-    load();
     timer = (!isDraft && typeof window.__capApiFetch === 'function') ? null : setInterval(load, 250);
     const deadline = setTimeout(() => {
       clearInterval(timer);
       if (!disposed) {
+        disposed = true;
         setBusy(false);
-        if (Object.keys(requestState.current).length || !window.Shiny?.setInputValue) setError('Analytics request timed out. Reconnect or refresh the selected sources.');
+        requestState.current = {};
+        setError('Analytics request timed out. Reconnect or refresh the selected sources.');
       }
     }, 45000);
+    load();
     return () => {
       disposed = true;
       clearInterval(timer);
@@ -2082,6 +2892,10 @@ function AnalyticsWorkspace({
   const tested = React.useMemo(() => A.model(data, filter, assumptions, shock), [data, filter, assumptions, shock]);
   const compared = React.useMemo(() => A.model(baseData, filter, assumptions), [baseData, filter, assumptions]);
   const outlook = React.useMemo(() => A.workloadOutlook(data, filter, planningDate, current, assumptions), [data, filter, planningDate, current, assumptions]);
+  const activeBaseline = comparisonEnabled && baselineToLoad && baseline?.scenarioId===baselineToLoad ? baseline : null;
+  const baselineOutlook = React.useMemo(() => activeBaseline && presentation==='checks'
+    ? A.workloadOutlook(baseData,filter,planningDate,compared,assumptions) : null,
+  [A,activeBaseline,presentation,baseData,filter,planningDate,compared,assumptions]);
   const geographyChanges = React.useMemo(() => baseline && bundle ? A.geographyChanges(baseData,data) : [], [baseline,bundle,baseData,data]);
   const differences = React.useMemo(() => A.compareSources(forecastBundle(baseline), forecastBundle(bundle)), [baseline, bundle]);
   const demand = (data.facts.demand_input || []).filter(r => A.inScope(r, filter));
@@ -2095,11 +2909,12 @@ function AnalyticsWorkspace({
   });
   const percent = (n, d) => d > 0 ? `${fmt(n / d * 100)}%` : '—';
   const sourceRows = key => (data.facts[key] || []).filter(r => A.inScope(r, filter));
-  const sourceDetail = (key, rows) => {
+  const sourceDetail = (key, rows, side='plan') => {
     setDetail({
       title: label(key),
       source: key,
-      rows: rows || sourceRows(key)
+      sourceSide:side,
+      rows: rows || (side==='baseline' ? (baseData.facts[key] || []).filter(r=>A.inScope(r,filter)) : sourceRows(key))
     });
     setSourceSearch('');
     setSourcePage(0);
@@ -3319,6 +4134,8 @@ function AnalyticsWorkspace({
   };
   const detailRows = detail?.rows || [],
     visibleDetail = detailRows.filter(r => JSON.stringify(r.raw).toLowerCase().includes(sourceSearch.toLowerCase()));
+  const detailBundle = detail?.sourceSide==='baseline' ? baseline : bundle;
+  const detailSources = detail?.sourceSide==='baseline' ? baseline?.sources || baseData.sources : activeSources;
 
   return <div className="analytics-workspace ds-workspace pb-8">
         <DecisionStudioNavigation presentation={presentation} onNavigate={navigate}/>
@@ -3332,12 +4149,13 @@ function AnalyticsWorkspace({
           onImbalance={()=>navigate('imbalance')}
           onChecks={()=>navigate('checks')}/>}
         {!busy && bundle && presentation==='workload' && <>
-          <DecisionStudioMonthlyWorkload A={A} V={V} data={data} filter={filter} setFilter={setFilter}/>
+          <DecisionStudioMonthlyWorkload A={A} V={V} data={data}
+            baseline={activeBaseline && baseData.isFinalData===data.isFinalData ? baseData : null} filter={filter} setFilter={setFilter}/>
           {!data.isFinalData && <details className="ds-panel ds-workload-detail"><summary>Weekly workload and decisions</summary>
             <AnalyticsWorkloadOutlook mode="workload" report={outlook} planningDate={planningDate} onDateChange={setPlanningDate} onExplore={explore} onSource={sourceDetail}/>
           </details>}
         </>}
-        {!busy && bundle && presentation==='checks' && <AnalyticsWorkloadOutlook mode="checks" report={outlook}
+        {!busy && bundle && presentation==='checks' && <AnalyticsWorkloadOutlook mode="checks" report={outlook} baselineReport={baselineOutlook}
           planningDate={planningDate} onDateChange={setPlanningDate} onExplore={explore} onSource={sourceDetail}/>}
         {presentation==='investigate'&&<>
         {/* Top: 4 Category Navigation Cards */}
@@ -3442,13 +4260,13 @@ function AnalyticsWorkspace({
         </div>
         {error && <div role="alert" className="p-4 rounded-xl border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-sm mt-3">{error}</div>}
         {busy && <div role="status" className={panel + ' text-sm text-slate-500 dark:text-[#adbed4] animate-pulse mt-3'}>Reading selected source versions and baseline…</div>}
-        {detail && <AnalyticsDrawer title={detail.title} eyebrow={detail.diff ? 'Scenario comparison' : detail.issues ? 'Evidence coverage' : decisionRecordTitle(bundle)}
+        {detail && <AnalyticsDrawer title={detail.title} eyebrow={detail.diff ? 'Scenario comparison' : detail.issues ? 'Evidence coverage' : decisionRecordTitle(detailBundle)}
           subtitle={detail.diff ? 'Understand exactly which records changed.' : detail.issues ? 'Inspect the checks behind the data-coverage result.'
-            : finalDecisionBundle(bundle) ? 'Scenario version · '+decisionRecordVersion(bundle) : 'Browse original records and their selected source versions.'}
+            : finalDecisionBundle(detailBundle) ? 'Scenario version · '+decisionRecordVersion(detailBundle) : 'Browse original records and their selected source versions.'}
           onClose={() => setDetail(null)}>
-          {detail.diff ? <AnalyticsDiffBrowser rows={detail.diff} comparison={detail.comparison || {}} query={sourceSearch} onQueryChange={setSourceSearch} onExport={rows => csv('analytics-record-changes.csv', rows)} /> : detail.issues ? <AnalyticsIssueBrowser issues={detail.issues} query={sourceSearch} onQueryChange={setSourceSearch} onExport={rows => csv('analytics-evidence-issues.csv', rows)} onInspect={r => sourceDetail(r.source, r.row ? (data.facts[r.source] || []).filter(x => x.row === r.row) : undefined)} /> : <AnalyticsRecordBrowser key={detail.title} planVersion={finalDecisionBundle(bundle) && detailRows.some(row => row.raw?.version) ? decisionRecordVersion(bundle) : undefined} rows={detailRows} columns={sourceColumns} sources={activeSources} sourceKey={detail.source} query={sourceSearch} onQueryChange={setSourceSearch} page={sourcePage} onPageChange={setSourcePage} onExport={rows => csv('analytics-source-evidence.csv', rows.map(r => ({
+          {detail.diff ? <AnalyticsDiffBrowser rows={detail.diff} comparison={detail.comparison || {}} query={sourceSearch} onQueryChange={setSourceSearch} onExport={rows => csv('analytics-record-changes.csv', rows)} /> : detail.issues ? <AnalyticsIssueBrowser issues={detail.issues} query={sourceSearch} onQueryChange={setSourceSearch} onExport={rows => csv('analytics-evidence-issues.csv', rows)} onInspect={r => sourceDetail(r.source, r.row ? (data.facts[r.source] || []).filter(x => x.row === r.row) : undefined)} /> : <AnalyticsRecordBrowser key={detail.sourceSide+detail.title} planVersion={finalDecisionBundle(detailBundle) && detailRows.some(row => row.raw?.version) ? decisionRecordVersion(detailBundle) : undefined} rows={detailRows} columns={sourceColumns} sources={detailSources} sourceKey={detail.source} query={sourceSearch} onQueryChange={setSourceSearch} page={sourcePage} onPageChange={setSourcePage} onExport={rows => csv('analytics-source-evidence.csv', rows.map(r => ({
         input: r.source,
-        version: decisionRecordVersion(bundle,r.source) || activeSources[r.source]?.version || bundle?.scenarioId,
+        version: decisionRecordVersion(detailBundle,r.source) || detailSources[r.source]?.version || detailBundle?.scenarioId,
         sourceRow: r.row,
         ...r.raw
       })))} />}

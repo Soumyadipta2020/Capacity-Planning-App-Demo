@@ -98,9 +98,76 @@ console.log('PASS: independent filter removal, dependent patch reset, week navig
     filter:{},assumptions:A.defaults,comparisonEnabled:true,geographyChanges:[]
   });
   let tree = render();
-  const chart = find(tree,node=>node.type?.name==='DecisionStudioDemandTrend');
+  const getMap = tree=>find(tree,node=>node.type?.name==='DecisionStudioRegionMap');
+  const map = getMap(tree);
+  assert.equal(map.props.view,'region-heatmap');
+  const cards = findAll(tree,node=>node.type?.name==='DecisionStudioMetricCard');
+  assert.equal(cards.length,4);
+  assert.equal(find(tree,node=>node.props?.['aria-label']==='Plan comparison'),undefined);
+  assert.equal(find(tree,node=>node.type==='button' && node.props.children==='Explain the change'),undefined);
+  const card = cards.find(node=>node.props.measure==='gap');
+  assert.equal(card.props.comparison.change,10);
+  for (const {props} of cards) {
+    const cardHtml = html(studioHarness('DecisionStudioMetricCard',props)());
+    assert.match(cardHtml,/Δ/);
+    assert.doesNotMatch(cardHtml,/Selected plan|Baseline/);
+  }
+  const cardView = studioHarness('DecisionStudioMetricCard',card.props)();
+  assert.match(html(cardView),/\+10 h/);
+  cardView.props.onClick();
+  const cardDrawer = find(render(),node=>node.type?.name==='DecisionStudioEvidence');
+  assert.equal(cardDrawer.props.metric.before.gap,-30);
+  assert.equal(cardDrawer.props.metric.impact.delta,10);
+  find(render(),node=>node.type?.name==='DecisionStudioEvidence').props.onClose();
+  const patchNames = {A:'EA11 Inverness & Aviemore',B:'EB13 Manchester Centre',C:'EC91 Leicester'};
+  const namedPatches = rows=>rows.map(row=>({...row,patch:patchNames[row.region]}));
+  const geography = new Map(Object.entries(patchNames).map(([region,patch])=>[patch,{region,area:region+'1'}]));
+  const mapProps = {...map.props,measure:'gap',rows:namedPatches(map.props.rows),
+    beforeRows:namedPatches(map.props.beforeRows),geography};
+  const heatmap = studioHarness('DecisionStudioRegionMap',mapProps)();
+  const areas = findAll(heatmap,node=>node.props?.className==='ds-map-cell');
+  assert.equal(areas.length,3);
+  const regionA = areas.find(node=>node.props['data-location']==='A');
+  assert.equal(regionA.props['data-tone'],'surplus');
+  assert.equal(regionA.props.style['--map-tone'],'rgb(49, 104, 209)');
+  const regionB = areas.find(node=>node.props['data-location']==='B');
+  assert.equal(regionB.props['data-tone'],'missing');
+  assert.equal(regionB.props.style['--map-tone'],'var(--map-missing)');
+  assert.match(html(heatmap),/Selected plan.*Baseline.*Worse gap.*No change.*Better gap.*Approximate areas/);
+  const reversed = studioHarness('DecisionStudioRegionMap',{...mapProps,rows:mapProps.beforeRows,beforeRows:mapProps.rows})();
+  const reversedA = find(reversed,node=>node.props?.className==='ds-map-cell' && node.props['data-location']==='A');
+  assert.equal(reversedA.props.style['--map-tone'],'rgb(207, 63, 55)');
+  const unchanged = studioHarness('DecisionStudioRegionMap',{...mapProps,measure:'capacity'})();
+  const unchangedA = find(unchanged,node=>node.props?.className==='ds-map-cell' && node.props['data-location']==='A');
+  assert.equal(unchangedA.props.style['--map-tone'],'rgb(59, 170, 93)');
+  regionA.props.onClick();
+  const mapDrawer = find(render(),node=>node.type?.name==='DecisionStudioEvidence');
+  assert.equal(mapDrawer.props.metric.matrixChange.value,10);
+  assert.equal(mapDrawer.props.metric.before.gap,-10);
+  mapDrawer.props.onClose();
+  const patchHeatmap = studioHarness('DecisionStudioRegionMap',{...mapProps,view:'shading',scope:{region:'B',area:'B1'}})();
+  assert.equal(findAll(patchHeatmap,node=>node.props?.className==='ds-map-cell').length,1);
+  assert.ok(find(patchHeatmap,node=>node.props?.['aria-label']==='Map patch'));
+  const modeSwitch = find(getMap(render()).props.tools,node=>node.type==='button' && node.props.children==='Trend');
+  modeSwitch.props.onClick();
+  tree = render();
+  const chart = getMap(tree).props.trend;
   assert.equal(chart.props.chart[0].capacity,75);
   assert.equal(chart.props.chart[0].demand,37.5);
+  assert.equal(chart.props.chart[0].demandBaseline,105);
+  assert.equal('demandChange' in chart.props.chart[0],false);
+  assert.equal('capacityChange' in chart.props.chart[0],false);
+  const outlookSeries = studioHarness('DecisionStudioOutlookTrend',chart.props)().props.series;
+  assert.deepEqual(Array.from(outlookSeries,series=>series.key),['demand','capacity','demandBaseline','capacityBaseline']);
+  const outlook = studioHarness('DecisionStudioOutlookTrend',chart.props)();
+  const renderOutlook = data=>studioHarness('DecisionStudioResponsiveTrend',{...outlook.props,data})().props.children.props;
+  const paired = renderOutlook(chart.props.chart);
+  assert.deepEqual(Array.from(paired.panels,panel=>panel.label),['Required hours','Available capacity']);
+  assert.ok(paired.series.every(series=>series.bar));
+  const dense = renderOutlook(Array(20).fill(chart.props.chart[0]));
+  assert.equal(dense.panels.length,4);
+  assert.ok(dense.panels.every(panel=>panel.scale==='plans' && panel.keys.filter(Boolean).length===1));
+  assert.ok(dense.series.every(series=>!series.bar));
   const filterToggle = tree=>find(tree,node=>node.props?.className==='ds-filter-toggle');
   const filterBody = tree=>find(tree,node=>node.props?.id===filterToggle(tree).props['aria-controls']);
   const planSelect = (tree,label)=>find(filterBody(tree),node=>node.props?.['aria-label']===label);
@@ -113,12 +180,30 @@ console.log('PASS: independent filter removal, dependent patch reset, week navig
   tree = render();
   assert.equal(filterToggle(tree).props['aria-expanded'],false);
   assert.equal(filterBody(tree).props.hidden,true);
-  assert.equal(find(tree,node=>node.type?.name==='DecisionStudioDemandTrend').props.chart[0].capacity,75);
+  assert.equal(getMap(tree).props.trend.props.chart[0].capacity,75);
   filterToggle(tree).props.onClick();
   tree = render();
   assert.equal(filterBody(tree).props.hidden,false);
   assert.equal(planSelect(tree,'Plan').props.value,'Selected');
   assert.equal(planSelect(tree,'Compare with').props.value,'Baseline');
+  const planPanel = tree=>find(tree,node=>node.props?.['aria-labelledby']==='ds-capacity-plan-title');
+  const showPlans = tree=>find(find(planPanel(tree),node=>node.props?.className==='ds-show-plan-values'),
+    node=>node.type==='input');
+  const setPlanView = view=>find(planPanel(render()),node=>node.type==='button' && node.props.children===view).props.onClick();
+  const tableReading = tree=>find(planPanel(tree),node=>node.props?.className?.includes('ds-table-comparison'));
+  assert.equal(showPlans(tree).props.checked,false);
+  assert.match(tableReading(tree).props['aria-label'],/Change /);
+  assert.doesNotMatch(tableReading(tree).props['aria-label'],/Selected plan|Baseline/);
+  setPlanView('Trend');
+  const trendSeries = tree=>find(planPanel(tree),node=>node.type?.name==='DecisionStudioResponsiveTrend').props.series
+    .map(series=>series.key).join(',');
+  assert.equal(trendSeries(render()),'change');
+  showPlans(render()).props.onChange({target:{checked:true}});
+  assert.equal(trendSeries(render()),'plan,baseline,change');
+  setPlanView('Table');
+  assert.match(tableReading(render()).props['aria-label'],/Selected plan.*Baseline/);
+  showPlans(render()).props.onChange({target:{checked:false}});
+  tree = render();
   find(tree,node=>node.props?.['aria-label']==='Group by').props.onChange({target:{value:'geography'}});
   tree = render();
   const removed = find(tree,node=>node.type==='button' &&
@@ -139,6 +224,11 @@ console.log('PASS: independent filter removal, dependent patch reset, week navig
   assert.equal(cellButtons(tree).filter(node=>node.props.tabIndex===0).length,1);
   const a = cellButtons(tree).find(node=>node.props['aria-label'].startsWith('Region A'));
   assert.ok(a.props['aria-label'].includes('+10 h'));
+  assert.doesNotMatch(a.props['aria-label'],/Selected plan|Baseline -/);
+  showPlans(tree).props.onChange({target:{checked:true}});
+  const aWithPlans = cellButtons(render()).find(node=>node.props['aria-label'].startsWith('Region A'));
+  assert.match(aWithPlans.props['aria-label'],/Selected plan 0 h.*Baseline -10 h/);
+  showPlans(render()).props.onChange({target:{checked:false}});
   let focused = false;
   const firstRow = {sectionRowIndex:0};
   firstRow.parentElement = {rows:[firstRow,{cells:[null,{querySelector:()=>({focus(){focused=true;}})}]}]};
@@ -151,7 +241,7 @@ console.log('PASS: independent filter removal, dependent patch reset, week navig
   const drawer = find(render(),node=>node.type?.name==='DecisionStudioEvidence');
   const renderDrawer = studioHarness('DecisionStudioEvidence',drawer.props);
   const markup = html(renderDrawer());
-  assert.match(markup,/ds-drill-result">\+10 h/);
+  assert.match(markup,/ds-drill-result">Δ \+10 h/);
   assert.match(markup,/<dt>Matched baseline<\/dt><dd>-10 h/);
   assert.match(markup,/<dt>Matched selected plan<\/dt><dd>0 h/);
   assert.match(markup,/<summary><strong>All metrics/);
@@ -188,9 +278,7 @@ console.log('PASS: independent filter removal, dependent patch reset, week navig
   const fteChart = find(drawFte(),node=>node.type?.name==='DecisionStudioResponsiveTrend');
   assert.equal(fteChart.props.data[0].selected,2);
   assert.equal(fteChart.props.data[1].key,'2026-12');
-  assert.equal(fteChart.props.series.map(series=>series.key).join(','),'change');
-  find(fteChart.props.tools,node=>node.type==='input' && node.props.type==='checkbox').props.onChange({target:{checked:true}});
-  assert.equal(find(drawFte(),node=>node.type?.name==='DecisionStudioResponsiveTrend').props.series.map(series=>series.key).join(','),'selected,baseline');
+  assert.equal(fteChart.props.series.map(series=>series.key).join(','),'selected,baseline,change');
   fteChart.props.onSelect(fteChart.props.data[1]);
   assert.ok(html(fteDrawer()).includes('December 2026'));
   assert.ok(html(fteDrawer()).includes('Skill and labour type in this period'));
@@ -293,6 +381,23 @@ console.log('PASS: independent filter removal, dependent patch reset, week navig
   assert.ok(!html(renderFinal()).includes('Forecast jobs'));
   find(renderFinal(),node=>node.type==='button' && node.props.children==='Matrix').props.onClick();
   assert.ok(!html(renderFinal()).includes('Forecast jobs'));
+  const finalBaseline = {...finalBundle,scenarioId:'Baseline',finalData:{...finalBundle.finalData,
+    version:'NOV 2026 V1',rows:[[0,0,0,0,2,0,0],[0,1,0,0,50,0,0]]}};
+  const finalComparison = studioHarness('DecisionStudioOverview',{
+    A,V,bundle:finalBundle,baseline:finalBaseline,scenarioId:'Selected',baselineId:'Baseline',
+    data:finalData,baseData:A.extract(finalBaseline),scenarios:{Selected:{},Baseline:{}},
+    filter:{},assumptions:A.defaults,comparisonEnabled:true,geographyChanges:[]
+  });
+  const toggle = className=>find(find(finalComparison(),node=>node.type==='label' && node.props.className===className),
+    node=>node.type==='input');
+  toggle('ds-show-plan-values').props.onChange({target:{checked:true}});
+  toggle('ds-shortfalls-toggle').props.onChange({target:{checked:true}});
+  const comparisonTable = find(finalComparison(),node=>node.props?.['aria-label']==='Capacity plan table');
+  assert.equal(findAll(comparisonTable,node=>node.type==='th' && node.props.scope==='col').length,8);
+  const total = find(comparisonTable,node=>node.type==='tr' && node.props.className==='ds-total');
+  const stacks = findAll(total,node=>node.type?.name==='DecisionStudioPlanValues');
+  assert.equal(stacks.length,7);
+  assert.ok(stacks.every(node=>React.Children.toArray(studioHarness('DecisionStudioPlanValues',node.props)().props.children).length===3));
   const finalSummary = summary(finalBundle);
   const renderFinalDrawer = studioHarness('DecisionStudioEvidence',{
     ...drawerProps,bundle:finalBundle,baseline:null,metric:{key:'demand',report:finalSummary,title:'Planning horizon'}

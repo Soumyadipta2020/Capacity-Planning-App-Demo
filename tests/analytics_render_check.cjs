@@ -101,7 +101,7 @@ console.log(`PASS: ${count} investigation renderers, source/diff/issue dialogs a
     context.React = React;
     const imbalance = renderToStaticMarkup(tree);
     context.React = fake;
-    assert.ok(imbalance.includes('<h2>Capacity imbalance</h2>'));
+    assert.match(imbalance,/<h2\b[^>]*>Capacity imbalance<\/h2>/);
     assert.ok(imbalance.includes('ds-imbalance-matrix'));
     navButton('summary').props.onClick();
     assert.equal(destination,'summary');

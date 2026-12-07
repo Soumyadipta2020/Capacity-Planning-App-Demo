@@ -10493,6 +10493,8 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
     const [searchTerm, setSearchTerm] = useState("");
     const [expanded, setExpanded] = useState({});
     const containerRef = useRef(null);
+    const triggerRef = useRef(null);
+    const popupId = React.useId();
 
     // Outside click and Escape key listeners to close dropdown
     useEffect(() => {
@@ -10503,8 +10505,9 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
             }
         };
         const handleKeyDown = (e) => {
-            if (e.key === 'Escape') {
+            if (e.key === 'Escape' && isOpen && containerRef.current?.contains(document.activeElement)) {
                 setIsOpen(false);
+                triggerRef.current?.focus();
                 if (onClose) onClose();
             }
         };
@@ -10514,7 +10517,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
             document.removeEventListener("mousedown", handleClickOutside);
             document.removeEventListener("keydown", handleKeyDown);
         };
-    }, [onClose]);
+    }, [isOpen, onClose]);
 
     const toggleExpand = (key, e) => {
         if (e && e.stopPropagation) e.stopPropagation();
@@ -10550,14 +10553,18 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
     };
 
     return (
-        <div className={`relative w-full ${isOpen ? 'z-50' : 'z-20'}`} ref={containerRef}>
+        <div className={`geography-selector relative w-full ${isOpen ? 'z-50' : 'z-20'}`} ref={containerRef}>
             {/* 1. Dropdown Trigger Input (Matching screenshot input style) */}
             <button
                 type="button"
-                onClick={() => setIsOpen(prev => !prev)}
-                className={`w-full ${compact ? 'h-[32px] px-2.5 rounded-lg' : 'h-[44px] px-3 rounded-xl'} bg-white dark:bg-[#081324] hover:bg-slate-50 dark:hover:bg-[#112649] border border-slate-300 dark:border-[#18365d] shadow-2xs flex items-center justify-between gap-2 transition cursor-pointer text-left select-none ${
+                ref={triggerRef}
+                className={`geography-selector-trigger w-full ${compact ? 'h-[36px] px-2.5 rounded-lg' : 'h-[44px] px-3 rounded-xl'} bg-white dark:bg-[#081324] hover:bg-slate-50 dark:hover:bg-[#112649] border border-slate-300 dark:border-[#18365d] shadow-2xs flex items-center justify-between gap-2 transition cursor-pointer text-left select-none ${
                     isOpen ? 'border-blue-500 ring-2 ring-blue-500/20' : 'hover:border-blue-400'
                 }`}
+                aria-expanded={isOpen}
+                aria-controls={isOpen ? popupId : undefined}
+                aria-label={`Geography: ${getScopeDisplay()}`}
+                onClick={() => setIsOpen(prev => !prev)}
                 title={`Selected Geography Scope: ${getScopeDisplay()}`}
             >
                 <div className="flex items-center gap-2 min-w-0">
@@ -10593,7 +10600,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
 
             {/* 2. Floating Dropdown Menu (Tree with Radio Buttons matching user image) */}
             {isOpen && (
-                <div className="absolute top-full left-0 mt-1.5 w-full min-w-[320px] sm:min-w-[360px] max-w-[440px] bg-white dark:bg-[#0c1b31] border border-slate-300 dark:border-[#18365d] rounded-xl shadow-2xl z-[100] overflow-hidden text-slate-800 dark:text-slate-100 animate-fade-in">
+                <div id={popupId} className="geography-selector-popup absolute top-full left-0 mt-1.5 w-full min-w-[320px] sm:min-w-[360px] max-w-[440px] bg-white dark:bg-[#0c1b31] border border-slate-300 dark:border-[#18365d] rounded-xl shadow-2xl z-[100] overflow-hidden text-slate-800 dark:text-slate-100 animate-fade-in">
                     {/* Top Search & Filter Bar */}
                     <div className="p-2 border-b border-slate-100 dark:border-[#18365d] bg-slate-50/80 dark:bg-[#081324] flex items-center gap-2">
                         <div className="relative flex-1">
@@ -10602,6 +10609,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                             </span>
                             <input
                                 type="text"
+                                aria-label="Search geography"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Search patch, ACDM, or region..."
@@ -10610,6 +10618,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                             {searchTerm && (
                                 <button
                                     type="button"
+                                    aria-label="Clear geography search"
                                     onClick={() => setSearchTerm("")}
                                     className="absolute inset-y-0 right-0 pr-2 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
                                 >
@@ -10634,9 +10643,6 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                         {/* 1. National Level */}
                         <div className="space-y-0.5">
                             <div
-                                onClick={() => {
-                                    handleSelectAndClose({ type: 'national', id: 'national', label: 'National (All UK)', count: totalTerritories }, false);
-                                }}
                                 className={`flex items-center gap-1.5 py-1.5 px-2 rounded-lg cursor-pointer transition select-none ${
                                     isNationalSelected
                                         ? 'bg-blue-50/80 dark:bg-[#17355d] font-bold text-slate-900 dark:text-white'
@@ -10647,6 +10653,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                 <button
                                     type="button"
                                     aria-label={expanded['national'] ? "Collapse National" : "Expand National"}
+                                    aria-expanded={!!(expanded['national'] || isFiltered)}
                                     onClick={(e) => toggleExpand('national', e)}
                                     className="w-5 h-5 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex-shrink-0 cursor-pointer"
                                     title={expanded['national'] ? "Collapse National" : "Expand National to see Regions"}
@@ -10661,8 +10668,11 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                     </svg>
                                 </button>
 
+                                <button type="button" aria-pressed={!!isNationalSelected}
+                                    onClick={() => handleSelectAndClose({ type: 'national', id: 'national', label: 'National (All UK)', count: totalTerritories }, false)}
+                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer">
                                 {/* Radio Button */}
-                                <div className="w-4 h-4 flex items-center justify-center flex-shrink-0">
+                                <span className="w-4 h-4 flex items-center justify-center flex-shrink-0">
                                     <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition ${
                                         isNationalSelected
                                             ? 'border-slate-800 dark:border-[#80c6ff] bg-white dark:bg-[#081324]'
@@ -10672,7 +10682,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                             <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-[#80c6ff]" />
                                         )}
                                     </span>
-                                </div>
+                                </span>
 
                                 {/* Label */}
                                 <span className="truncate flex-1 font-semibold text-xs">
@@ -10681,6 +10691,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                 <span className="text-[10px] text-slate-400 dark:text-slate-400 font-mono flex-shrink-0">
                                     {regions.length} reg · {totalTerritories} terr
                                 </span>
+                                </button>
                             </div>
 
                             {/* 2. Regions (under National) */}
@@ -10705,16 +10716,6 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                         return (
                                             <div key={regKey} className="space-y-0.5">
                                                 <div
-                                                    onClick={() => {
-                                                        handleSelectAndClose({
-                                                            type: 'region',
-                                                            id: region.code || region.id,
-                                                            code: region.code || region.id,
-                                                            name: region.name,
-                                                            label: region.name || `Region ${region.id}`,
-                                                            count: regTerritoriesCount
-                                                        }, false);
-                                                    }}
                                                     className={`flex items-center gap-1.5 py-1.5 pl-6 pr-2 rounded-lg cursor-pointer transition select-none ${
                                                         isRegActive
                                                             ? 'bg-blue-50/80 dark:bg-[#17355d] font-bold text-slate-900 dark:text-white'
@@ -10725,6 +10726,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                     <button
                                                         type="button"
                                                         aria-label={isRegExpanded ? `Collapse ${region.name}` : `Expand ${region.name}`}
+                                                        aria-expanded={!!isRegExpanded}
                                                         onClick={(e) => toggleExpand(regKey, e)}
                                                         className="w-5 h-5 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex-shrink-0 cursor-pointer"
                                                         title={isRegExpanded ? "Collapse Region" : "Expand Region to see Area Codes"}
@@ -10739,8 +10741,14 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                         </svg>
                                                     </button>
 
+                                                    <button type="button" aria-pressed={!!isRegActive}
+                                                        onClick={() => handleSelectAndClose({
+                                                            type: 'region', id: region.code || region.id, code: region.code || region.id,
+                                                            name: region.name, label: region.name || `Region ${region.id}`, count: regTerritoriesCount
+                                                        }, false)}
+                                                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer">
                                                     {/* Radio Button */}
-                                                    <div className="w-4 h-4 flex items-center justify-center flex-shrink-0">
+                                                    <span className="w-4 h-4 flex items-center justify-center flex-shrink-0">
                                                         <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition ${
                                                             isRegActive
                                                                 ? 'border-slate-800 dark:border-[#80c6ff] bg-white dark:bg-[#081324]'
@@ -10750,7 +10758,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                 <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-[#80c6ff]" />
                                                             )}
                                                         </span>
-                                                    </div>
+                                                    </span>
 
                                                     {/* Label */}
                                                     <span className="truncate flex-1 font-medium text-xs" title={`${region.name} (${region.code || region.id})`}>
@@ -10759,6 +10767,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                     <span className="text-[10px] text-slate-400 dark:text-slate-400 font-mono flex-shrink-0">
                                                         {acdmList.length} area · {regTerritoriesCount} terr
                                                     </span>
+                                                    </button>
                                                 </div>
 
                                                 {/* 3. Area Code Level (under Region) */}
@@ -10779,16 +10788,6 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                             return (
                                                                 <div key={acdmKey} className="space-y-0.5">
                                                                     <div
-                                                                        onClick={() => {
-                                                                            handleSelectAndClose({
-                                                                                type: 'acdm',
-                                                                                id: acdm.id,
-                                                                                region: region.code || region.id,
-                                                                                regionName: region.name,
-                                                                                label: `Area ${acdm.id} (${region.code || region.id})`,
-                                                                                count: territories.length
-                                                                            }, false);
-                                                                        }}
                                                                         className={`flex items-center gap-1.5 py-1 pl-11 pr-2 rounded-lg cursor-pointer transition select-none ${
                                                                             isAcdmActive
                                                                                 ? 'bg-blue-50/80 dark:bg-[#17355d] font-bold text-slate-900 dark:text-white'
@@ -10799,6 +10798,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                         <button
                                                                             type="button"
                                                                             aria-label={isAcdmExpanded ? `Collapse Area ${acdm.id}` : `Expand Area ${acdm.id}`}
+                                                                            aria-expanded={!!isAcdmExpanded}
                                                                             onClick={(e) => toggleExpand(acdmKey, e)}
                                                                             className="w-5 h-5 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex-shrink-0 cursor-pointer"
                                                                             title={isAcdmExpanded ? "Collapse Area Code" : "Expand Area Code to see Territories"}
@@ -10813,8 +10813,14 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                             </svg>
                                                                         </button>
 
+                                                                        <button type="button" aria-pressed={!!isAcdmActive}
+                                                                            onClick={() => handleSelectAndClose({
+                                                                                type: 'acdm', id: acdm.id, region: region.code || region.id, regionName: region.name,
+                                                                                label: `Area ${acdm.id} (${region.code || region.id})`, count: territories.length
+                                                                            }, false)}
+                                                                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer">
                                                                         {/* Radio Button */}
-                                                                        <div className="w-4 h-4 flex items-center justify-center flex-shrink-0">
+                                                                        <span className="w-4 h-4 flex items-center justify-center flex-shrink-0">
                                                                             <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition ${
                                                                                 isAcdmActive
                                                                                     ? 'border-slate-800 dark:border-[#80c6ff] bg-white dark:bg-[#081324]'
@@ -10824,7 +10830,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                                     <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-[#80c6ff]" />
                                                                                 )}
                                                                             </span>
-                                                                        </div>
+                                                                        </span>
 
                                                                         {/* Label */}
                                                                         <span className="truncate flex-1 font-medium text-xs">
@@ -10833,6 +10839,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                         <span className="text-[10px] text-slate-400 dark:text-slate-400 font-mono flex-shrink-0">
                                                                             {territories.length} terr
                                                                         </span>
+                                                                        </button>
                                                                     </div>
 
                                                                     {/* 4. Territory Level (under Area Code) */}
@@ -10845,8 +10852,10 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                                 }
 
                                                                                 return (
-                                                                                    <div
+                                                                                    <button
                                                                                         key={t}
+                                                                                        type="button"
+                                                                                        aria-pressed={!!isTerrSelected}
                                                                                         onClick={() => {
                                                                                             handleSelectAndClose({
                                                                                                 type: 'territory',
@@ -10858,7 +10867,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                                                 count: 1
                                                                                             }, false);
                                                                                         }}
-                                                                                        className={`flex items-center gap-1.5 py-1 pl-16 pr-2 rounded-lg cursor-pointer transition select-none ${
+                                                                                        className={`flex w-full items-center gap-1.5 py-1 pl-16 pr-2 rounded-lg text-left cursor-pointer transition select-none ${
                                                                                             isTerrSelected
                                                                                                 ? 'bg-blue-100/80 dark:bg-[#17355d] font-bold text-slate-900 dark:text-white'
                                                                                                 : 'hover:bg-slate-100 dark:hover:bg-[#112649] text-slate-600 dark:text-slate-300'
@@ -10868,7 +10877,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                                         <span className="w-5 h-5 flex-shrink-0" />
 
                                                                                         {/* Radio Button */}
-                                                                                        <div className="w-4 h-4 flex items-center justify-center flex-shrink-0">
+                                                                                        <span className="w-4 h-4 flex items-center justify-center flex-shrink-0">
                                                                                             <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition ${
                                                                                                 isTerrSelected
                                                                                                     ? 'border-slate-800 dark:border-[#80c6ff] bg-white dark:bg-[#081324]'
@@ -10878,13 +10887,13 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                                                                                                     <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-[#80c6ff]" />
                                                                                                 )}
                                                                                             </span>
-                                                                                        </div>
+                                                                                        </span>
 
                                                                                         {/* Label */}
                                                                                         <span className="truncate flex-1 text-xs">
                                                                                             {t}
                                                                                         </span>
-                                                                                    </div>
+                                                                                    </button>
                                                                                 );
                                                                             })}
                                                                         </div>
@@ -10924,6 +10933,7 @@ function GeographyHierarchySelector({ hierarchy = {}, selectedGeo, onSelectGeo, 
                             type="button"
                             onClick={() => {
                                 setIsOpen(false);
+                                triggerRef.current?.focus();
                                 if (onClose) onClose();
                             }}
                             className="px-3 py-1 bg-[#005eb8] hover:bg-blue-700 text-white font-bold rounded-lg shadow-2xs transition cursor-pointer"

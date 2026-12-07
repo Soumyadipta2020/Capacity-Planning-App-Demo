@@ -37,4 +37,45 @@ const baselineBar = find(grouped,n=>n.type==='rect' && n.props.fill==='#da6');
 assert.ok(planBar.props.x+planBar.props.width<=baselineBar.props.x,'Plan and baseline bars sit side by side');
 const planMarker = find(grouped,n=>n.props?.className==='av-chart-point' && n.props.fill==='#168');
 assert.equal(planMarker.props.cx,planBar.props.x+planBar.props.width/2);
+
+const comparisonTrend = harness('Trend',{
+  title:'Plan comparison',data:[{key:'Nov',plan:80,baseline:70,change:10},{key:'Dec',plan:92,baseline:80,change:12}],
+  selectedKey:'Nov',series:[{key:'plan',label:'Selected plan',bar:true},
+    {key:'baseline',label:'Baseline',bar:true,color:'#5066a9',barFill:'#9baee2',point:'square'},
+    {key:'change',label:'Change',dash:'2 4',point:'diamond'}]
+});
+tree=comparisonTrend.render();
+const baselineMark = find(tree,n=>n.type==='rect' && n.props.className==='av-trend-bar' && n.props.stroke==='#5066a9');
+assert.equal(baselineMark.props.fill,'#9baee2','Baseline bar has a visible fill as well as its border');
+assert.match(safe(tree),/<rect[^>]*fill="#9baee2"[^>]*stroke="#5066a9"/);
+const deltaColor = find(tree,n=>n.props.className==='av-trend-line' && n.props.strokeDasharray==='2 4').props.stroke;
+assert.ok(find(tree,n=>n.type==='path' && n.props.className==='av-chart-point' && n.props.fill===deltaColor),'Focused change point uses a diamond');
+find(tree,n=>n.type==='button'&&n.props.children?.[1]==='Selected plan').props.onClick();
+tree=comparisonTrend.render();
+assert.equal(find(tree,n=>n.props.className==='av-trend-line' && n.props.strokeDasharray==='2 4').props.stroke,deltaColor,
+  'Toggling another series preserves the series colour');
+const comparisonHeat = harness('Heatmap',{title:'Gap change',comparison:true,
+  rows:[{region:'A',skill:'HEC',week:'2026-11-02',gap:0,comparison:{selected:6,baseline:6,change:0}},
+    {region:'A',skill:'HEC',week:'2026-11-09',gap:null}]});
+tree=comparisonHeat.render();
+assert.equal(find(tree,n=>n.type==='button' && n.props['data-tone']==='unchanged').props.className,'av-heat-cell');
+assert.ok(find(tree,n=>n.type==='button' && n.props.className==='av-heat-cell av-missing'));
+const panels = harness('Trend',{
+  title:'Plan values and change',plotWidth:400,selectedKey:'Nov',
+  data:[{key:'Nov',label:'Nov',plan:10000,baseline:10000,change:0},{key:'Dec',label:'Dec',plan:10001,baseline:10000,change:1}],
+  series:[{key:'plan',label:'Selected plan',bar:true},{key:'baseline',label:'Baseline',bar:true},
+    {key:'change',label:'Change',bar:true,signedValue:true}],
+  panels:[{label:'Plan values',keys:['plan','baseline'],scale:'plans',signed:true},
+    {label:'Change vs baseline',keys:['change'],scale:'change',signed:true}]
+}).render();
+safe(panels);
+const valuesPanel = find(panels,n=>n.props?.['data-scale']==='plans');
+const changePanel = find(panels,n=>n.props?.['data-scale']==='change');
+const zeroBar = find(changePanel,n=>n.props?.className==='av-trend-bar' && n.props.height===2);
+const positiveBar = find(changePanel,n=>n.props?.className==='av-trend-bar' && n.props.height>40);
+const firstValue = find(valuesPanel,n=>n.props?.className==='av-trend-bar');
+assert.ok(zeroBar && positiveBar,'Zero is marked and a small change remains visible on its own scale');
+assert.ok(firstValue.props.y < positiveBar.props.y,'Plan values and change occupy different plots');
+assert.equal(find(panels,n=>n.props?.['aria-label']?.startsWith('Nov:')).props.children[0].length,2,
+  'Each period shares a single focus target across the plots');
 console.log('PASS: chart rendering, missing/empty values, keyboard drilldown, legend toggles, heatmap selection and ring evidence selection');
