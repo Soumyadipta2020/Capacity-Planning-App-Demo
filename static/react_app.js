@@ -1438,7 +1438,6 @@ function ModernCapacityApp() {
                         { id: 'insights', label: 'Executive Insights', icon: <IconDashboard /> },
                         { id: 'inputs', label: 'Inputs & Parameters', icon: <IconSliders />, hasSubmenu: true },
                         { id: 'comparison', label: 'Scenario Difference', icon: <IconScale /> },
-                        { id: 'dem_cap', label: 'Dem vs Cap Matrix', icon: <IconMatrix /> },
                         { id: 'decision_studio', label: 'Decision Studio', icon: <IconBarChart />, hasSubmenu: true },
                     ].map(tab => {
                         const isActive = activeTab === tab.id || (tab.id === 'decision_studio' && activeTab === 'analytics');

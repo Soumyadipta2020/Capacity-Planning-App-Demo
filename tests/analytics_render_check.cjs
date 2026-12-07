@@ -157,6 +157,7 @@ console.log(`PASS: ${count} investigation renderers, source/diff/issue dialogs a
     const navigationItem = (tree,label)=>find(tree,node=>node.type==='button' &&
         find(node,child=>child.type==='span' && child.props.children===label));
     let app = renderApp();
+    assert.equal(navigationItem(app,'Dem vs Cap Matrix'), null);
     navigationItem(app,'Decision Studio').props.onClick();
     app = renderApp();
     assert.equal(workspace(app).props.presentation,'summary');
